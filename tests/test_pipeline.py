@@ -1,0 +1,87 @@
+"""Tests con eventos sintéticos (no necesitan descargar nada)."""
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from football_analytics.insights import conclusion, fmt  # noqa: E402
+from football_analytics.metrics import _is_progressive, match_tables  # noqa: E402
+from football_analytics.minutes import minutes_played  # noqa: E402
+from football_analytics.percentiles import add_percentiles  # noqa: E402
+
+
+def ev(etype, minute, second=0, **extra):
+    return {"id": f"{etype}-{minute}-{second}", "type": {"name": etype},
+            "minute": minute, "second": second, "period": 1 if minute < 45 else 2,
+            "team": {"name": "A"}, **extra}
+
+
+def lineup(*ids):
+    return ev("Starting XI", 0, tactics={"lineup": [
+        {"player": {"id": i, "name": f"P{i}"}, "position": {"name": "Center Forward"}} for i in ids]})
+
+
+def test_minutes_with_substitution_and_red_card():
+    events = [
+        lineup(1, 2, 3),
+        ev("Substitution", 60, player={"id": 1}, substitution={"replacement": {"id": 9, "name": "P9"}}),
+        ev("Bad Behaviour", 70, player={"id": 2}, bad_behaviour={"card": {"name": "Red Card"}}),
+        ev("Half End", 93),
+    ]
+    m = minutes_played(events)
+    assert m[1]["minutes"] == pytest.approx(60)
+    assert m[9]["minutes"] == pytest.approx(33)
+    assert m[2]["minutes"] == pytest.approx(70)
+    assert m[3]["minutes"] == pytest.approx(93)
+
+
+def test_progressive_pass():
+    forward = {"location": [50, 40], "pass": {"end_location": [80, 40]}}
+    sideways = {"location": [50, 10], "pass": {"end_location": [50, 70]}}
+    failed = {"location": [50, 40], "pass": {"end_location": [90, 40], "outcome": {"name": "Incomplete"}}}
+    assert _is_progressive(forward)
+    assert not _is_progressive(sideways)
+    assert not _is_progressive(failed)
+
+
+def test_xa_is_credited_to_passer():
+    shot_id = "s1"
+    events = [
+        lineup(1, 2),
+        ev("Pass", 10, player={"id": 1}, position={"name": "Center Midfield"}, location=[80, 40],
+           **{"pass": {"end_location": [105, 40], "shot_assist": True, "assisted_shot_id": shot_id}}),
+        {**ev("Shot", 10, 5, player={"id": 2, "name": "P2"}, position={"name": "Center Forward"},
+              location=[108, 40], shot={"statsbomb_xg": 0.4, "outcome": {"name": "Goal"},
+                                        "type": {"name": "Open Play"}}), "id": shot_id},
+        ev("Half End", 90),
+    ]
+    players, shots = match_tables(1, events)
+    by_id = {p["player_id"]: p for p in players}
+    assert by_id[1]["xa"] == pytest.approx(0.4)
+    assert by_id[1]["key_passes"] == 1
+    assert by_id[2]["goals"] == 1 and by_id[2]["npxg"] == pytest.approx(0.4)
+    assert len(shots) == 1 and shots[0]["is_goal"]
+
+
+def test_percentiles_respect_minimum_minutes():
+    df = pd.DataFrame({"player_id": [1, 2, 3], "minutes": [1000, 2000, 100],
+                       "position_group": ["Delanteros"] * 3})
+    for col in ["goals_p90", "npxg_p90", "shots_p90", "box_touches_p90", "key_passes_p90", "xa_p90",
+                "progressive_passes_p90", "dribbles_p90", "pressures_p90", "recoveries_p90",
+                "aerials_won_p90", "blocks_p90"]:
+        df[col] = [1.0, 2.0, 99.0]
+    pool = add_percentiles(df, min_minutes=900)
+    assert set(pool["player_id"]) == {1, 2}
+    assert pool.set_index("player_id").loc[2, "goals_p90_pct"] == 100
+
+
+def test_conclusion_and_spanish_format():
+    assert fmt(1.25, 1, sign=True) == "+1,2" or fmt(1.25, 1, sign=True) == "+1,3"
+    shots = pd.DataFrame({"is_goal": [True, True, False], "xg": [0.3, 0.2, 0.1],
+                          "shot_type": ["Open Play"] * 3})
+    pct = pd.DataFrame({"metric": ["Goles", "xA"], "percentile": [95, 40]})
+    text = conclusion(shots, pct)
+    assert "por encima" in text and "élite en goles" in text

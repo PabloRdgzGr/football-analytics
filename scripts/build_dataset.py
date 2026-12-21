@@ -1,0 +1,76 @@
+"""Construye el dataset procesado de una o varias competiciones.
+
+Uso:
+    python scripts/build_dataset.py --comp premier-league-2015
+    python scripts/build_dataset.py --comp all-2015            # las 4 ligas 15/16
+
+Genera en data/processed/<slug>/:
+    player_match.parquet  (una fila por jugador y partido)
+    shots.parquet         (una fila por tiro)
+    players.parquet       (temporada agregada, por 90)
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from football_analytics import data  # noqa: E402
+from football_analytics.metrics import aggregate_players, match_tables  # noqa: E402
+
+COMPETITIONS = {
+    "premier-league-2015": (2, 27, "Premier League 15/16"),
+    "la-liga-2015": (11, 27, "LaLiga 15/16"),
+    "serie-a-2015": (12, 27, "Serie A 15/16"),
+    "ligue-1-2015": (7, 27, "Ligue 1 15/16"),
+    "bundesliga-2023-leverkusen": (9, 281, "Bundesliga 23/24 (Leverkusen)"),
+    "euro-2024": (55, 282, "Euro 2024"),
+    "world-cup-2022": (43, 106, "Mundial 2022"),
+}
+GROUPS = {"all-2015": ["premier-league-2015", "la-liga-2015", "serie-a-2015", "ligue-1-2015"]}
+
+OUT_DIR = ROOT / "data" / "processed"
+
+
+def build(slug: str, workers: int) -> None:
+    comp_id, season_id, label = COMPETITIONS[slug]
+    matches = data.matches(comp_id, season_id)
+    ids = matches["match_id"].tolist()
+    print(f"[{label}] {len(ids)} partidos")
+
+    players, shots, t0 = [], [], time.time()
+    for i, (mid, evs) in enumerate(data.iter_events(ids, workers=workers), 1):
+        p, s = match_tables(mid, evs)
+        players += p
+        shots += s
+        if i % 25 == 0 or i == len(ids):
+            print(f"  {i}/{len(ids)} partidos · {time.time() - t0:.0f}s", flush=True)
+
+    out = OUT_DIR / slug
+    out.mkdir(parents=True, exist_ok=True)
+    pm = pd.DataFrame(players).assign(competition=label)
+    sh = pd.DataFrame(shots).assign(competition=label)
+    pm.to_parquet(out / "player_match.parquet", index=False)
+    sh.to_parquet(out / "shots.parquet", index=False)
+    aggregate_players(pm).to_parquet(out / "players.parquet", index=False)
+    matches.to_parquet(out / "matches.parquet", index=False)
+    print(f"  ✓ guardado en {out.relative_to(ROOT)}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--comp", required=True, choices=[*COMPETITIONS, *GROUPS])
+    ap.add_argument("--workers", type=int, default=8)
+    args = ap.parse_args()
+    for slug in GROUPS.get(args.comp, [args.comp]):
+        build(slug, args.workers)
+
+
+if __name__ == "__main__":
+    main()
