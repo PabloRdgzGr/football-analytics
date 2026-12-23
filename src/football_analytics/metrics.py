@@ -123,9 +123,13 @@ def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:
         loc = ev.get("location")
         failed_receipt = etype == "Ball Receipt*" and "ball_receipt" in ev
 
+        # saques de centro y su recepción: crearían un falso foco en el círculo central
+        kick_off = (ev.get("play_pattern", {}).get("name") == "From Kick Off" and loc
+                    and math.hypot(loc[0] - 60, loc[1] - 40) < 6)
         if loc and etype in TOUCH_TYPES and not failed_receipt:
             s["touches"] += 1
-            grids[(pid, "touches", *_cell(loc))] += 1
+            if not kick_off:
+                grids[(pid, "touches", *_cell(loc))] += 1
             if _in_box(loc) and etype in ("Pass", "Carry", "Ball Receipt*", "Shot", "Dribble"):
                 s["box_touches"] += 1
         if loc and etype in DEFENSIVE_TYPES:

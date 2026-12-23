@@ -418,16 +418,31 @@ async function drawHeat() {
     return;
   }
   const h = await api(`/api/jugadores/${id}/mapa-calor?tipo=${kind}`);
-  const max = d3.max(h.grid.flat()) || 1;
-  const color = d3.scaleSequential(d3.interpolateRgbBasis(["#161D2E", "#2E3A1A", "#6E8F22", "#A8D13A", "#E4FF8A"])).domain([0, 1]);
+  // 1) suavizado gaussiano (σ = 1 celda) sobre la rejilla de 5 yardas
+  const ny = h.grid.length, nx = h.grid[0].length, K = [0.25, 0.5, 0.25];
+  const smooth = h.grid.map((row, y) => row.map((_, x) => {
+    let v = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = Math.min(Math.max(y + dy, 0), ny - 1), xx = Math.min(Math.max(x + dx, 0), nx - 1);
+      v += h.grid[yy][xx] * K[dy + 1] * K[dx + 1];
+    }
+    return v;
+  }));
+  // 2) escala relativa a las zonas más activas (percentil 97, para que una celda aislada no lo aplaste todo)
+  const vals = smooth.flat().filter((v) => v > 0).sort(d3.ascending);
+  const vmax = d3.quantile(vals, 0.97) || 1;
+  // 3) por debajo del 25 % de ese máximo no se pinta: así solo destacan sus zonas de verdad
+  const color = d3.interpolateRgbBasis(["#3F5716", "#7DA324", "#B5DC3F", "#DDF98A"]);
+  const level = (v) => Math.max(0, Math.min(1, (v / vmax - 0.25) / 0.75));
   P.svg.append("defs").append("filter").attr("id", "blur").attr("x", "-10%").attr("y", "-10%").attr("width", "120%").attr("height", "120%")
-    .append("feGaussianBlur").attr("stdDeviation", P.k * 2.6);
+    .append("feGaussianBlur").attr("stdDeviation", P.k * 1.9);
   const cells = [];
-  h.grid.forEach((row, gy) => row.forEach((n, gx) => cells.push({ gx, gy, n })));
-  P.heat.append("g").attr("filter", "url(#blur)").selectAll("rect").data(cells).join("rect")
+  h.grid.forEach((row, gy) => row.forEach((n, gx) => cells.push({ gx, gy, n, t: level(smooth[gy][gx]) })));
+  P.heat.append("g").attr("filter", "url(#blur)").selectAll("rect").data(cells.filter((d) => d.t > 0)).join("rect")
     .attr("x", (d) => P.px(d.gx * 5, 0)[0]).attr("y", (d) => P.px(0, d.gy * 5)[1])
     .attr("width", 5 * P.k + 0.5).attr("height", 5 * P.k + 0.5)
-    .attr("fill", (d) => color(Math.pow(d.n / max, 0.75)));
+    .attr("fill", (d) => color(d.t))
+    .attr("fill-opacity", (d) => 0.25 + 0.75 * Math.pow(d.t, 0.8));
   // tooltip por celda (zonas invisibles por encima)
   P.svg.append("g").selectAll("rect").data(cells).join("rect")
     .attr("x", (d) => P.px(d.gx * 5, 0)[0]).attr("y", (d) => P.px(0, d.gy * 5)[1])
