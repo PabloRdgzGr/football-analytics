@@ -33,7 +33,7 @@ COUNT_METRICS = [
     "goals", "npxg", "shots", "box_touches", "key_passes", "xa", "dribbles",
     # posesión
     "passes_attempted", "passes_completed", "progressive_passes", "final_third_passes",
-    "box_passes", "long_passes", "crosses", "progressive_carries", "turnovers", "touches",
+    "box_passes", "long_passes", "crosses", "crosses_attempted", "progressive_carries", "turnovers", "touches",
     # defensa
     "pressures", "high_pressures", "recoveries", "tackles_won", "interceptions", "clearances",
     "blocks", "aerials_won", "aerials_lost", "dribbled_past", "fouls",
@@ -156,6 +156,7 @@ def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:
             if ptype == "Throw-in":
                 continue
             s["passes_attempted"] += 1
+            s["crosses_attempted"] += bool(p.get("cross"))
             if not _completed(p):
                 continue
             s["passes_completed"] += 1
@@ -286,4 +287,5 @@ def aggregate_players(player_match: pd.DataFrame) -> pd.DataFrame:
     df["pass_pct"] = (df["passes_completed"] / df["passes_attempted"].where(df["passes_attempted"] > 0) * 100).fillna(0)
     aerials = df["aerials_won"] + df["aerials_lost"]
     df["aerial_pct"] = (df["aerials_won"] / aerials.where(aerials > 0) * 100).fillna(0)
+    df["cross_pct"] = (df["crosses"] / df["crosses_attempted"].where(df["crosses_attempted"] > 0) * 100).fillna(0)
     return df.sort_values("minutes", ascending=False).reset_index(drop=True)

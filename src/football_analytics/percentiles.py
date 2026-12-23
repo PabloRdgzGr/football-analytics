@@ -20,7 +20,7 @@ METRICS = {
     "final_third_passes_p90": ("Pases al\núlt. tercio", False),
     "box_passes_p90": ("Pases\nal área", False),
     "long_passes_p90": ("Pases\nlargos", False),
-    "crosses_p90": ("Centros", False),
+    "crosses_p90": ("Centros\ncompletados", False),
     "progressive_carries_p90": ("Conducc.\nprog.", False),
     "pass_pct": ("% pase", False),
     "turnovers_p90": ("Pérdidas", True),

@@ -150,7 +150,8 @@ class DataService:
             ]
         if group == "Laterales":
             return [
-                {"value": n(row["crosses"]), "label": "Centros completados"},
+                {"value": f"{n(row['crosses'])}/{n(row['crosses_attempted'])}",
+                 "label": f"Centros completados ({round(float(row['cross_pct']))} %)"},
                 {"value": n(row["progressive_carries"]), "label": "Conducciones prog."},
                 {"value": n(row["tackles_won"]), "label": "Entradas ganadas"},
                 {"value": n(row["interceptions"]), "label": "Intercepciones"},

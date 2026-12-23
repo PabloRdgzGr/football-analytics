@@ -14,7 +14,7 @@ def fmt(x: float, decimals: int = 1, sign: bool = False) -> str:
 
 # Nombres completos para usar dentro de una frase (en el radar van abreviados)
 PROSE = {
-    "Toques área": "toques en el área", "Pases clave": "pases clave", "Pases prog.": "pases progresivos",
+    "Toques área": "toques en el área", "Centros completados": "centros completados", "Pases clave": "pases clave", "Pases prog.": "pases progresivos",
     "Pases al últ. tercio": "pases al último tercio", "Pases al área": "pases al área",
     "Pases largos": "pases largos", "Conducc. prog.": "conducciones progresivas", "% pase": "% de pase",
     "Pérdidas": "conservar el balón", "Presión alta": "presión alta", "Recup.": "recuperaciones",

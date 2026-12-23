@@ -105,7 +105,7 @@ async function loadPlayer(id) {
   $("#p-meta").textContent = `${p.team} · ${p.competition} · ${p.position} · ${p.minutes.toLocaleString("es-ES")} min en ${p.matches} partidos`;
   $("#radar-sub").textContent = `vs. ${p.pool_size} ${p.position_group.toLowerCase()} de la ${p.competition} · mínimo ${p.min_minutes} min · valores por 90`;
   $("#p-kpis").innerHTML = p.kpis.map((k) =>
-    `<div class="kpi"><b>${Number.isInteger(k.value) ? k.value : fmt(k.value)}</b><span>${escapeHtml(k.label)}</span></div>`).join("");
+    `<div class="kpi"><b>${typeof k.value === "string" || Number.isInteger(k.value) ? k.value : fmt(k.value)}</b><span>${escapeHtml(k.label)}</span></div>`).join("");
   $("#p-conclusion").textContent = p.conclusion;
   // en defensas y mediocentros el mapa de calor dice más que el de tiros: se sube arriba
   const attacking = ["Delanteros", "Extremos", "Mediapuntas"].includes(p.position_group);
