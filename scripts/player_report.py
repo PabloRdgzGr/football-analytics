@@ -34,6 +34,7 @@ def main() -> None:
 
     folder = ROOT / "data" / "processed" / args.comp
     players = pd.read_parquet(folder / "players.parquet")
+    players["player"] = players["player"].str.replace("''", "'", regex=False)
     shots = pd.read_parquet(folder / "shots.parquet")
     pool = add_percentiles(players, args.min_minutes)
 

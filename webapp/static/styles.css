@@ -141,3 +141,10 @@ input[type=range] { accent-color: var(--accent); }
 
 .cumulative { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
 .cumulative h3 { margin: 0 0 4px; font-size: 14px; font-weight: 500; color: var(--muted); }
+
+.heat-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; margin-top: 12px; }
+.heat-stats h4 { margin: 0 0 6px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.split { display: flex; height: 26px; border-radius: 6px; overflow: hidden; gap: 2px; }
+.split div { display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: var(--bg); background: var(--accent); min-width: 34px; }
+.split-labels { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+.toggle { flex-wrap: wrap; }

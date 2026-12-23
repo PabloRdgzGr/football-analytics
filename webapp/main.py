@@ -87,9 +87,24 @@ def similares(player_id: int, n: int = Query(8, ge=1, le=30)):
     return data().similar(player_id, n)
 
 
+@app.get("/api/jugadores/{player_id}/mapa-calor", tags=["jugadores"])
+def mapa_calor(player_id: int, tipo: Literal["touches", "defensive"] = "touches"):
+    """Rejilla de acciones por celdas de 5 yardas (ataque hacia la derecha)."""
+    if data().player(player_id) is None:
+        raise HTTPException(404, f"No hay ningún jugador {player_id} con ≥900 minutos")
+    return data().heatmap(player_id, tipo)
+
+
+@app.get("/api/jugadores/{player_id}/progresivos", tags=["jugadores"])
+def progresivos(player_id: int, tipo: Literal["pass", "carry"] = "pass"):
+    """Pases o conducciones progresivas con origen y destino."""
+    return data().progressive_actions(player_id, tipo)
+
+
 @app.get("/api/ranking", tags=["ranking"])
 def ranking(metrica: str = "goals_p90", liga: str | None = None, grupo: str | None = None,
             limit: int = Query(25, ge=1, le=100)):
+    """Mejores jugadores en una métrica (en las de "menos es mejor", los que menos)."""
     keys = {m["key"] for m in data().metrics()}
     if metrica not in keys:
         raise HTTPException(400, f"'metrica' debe ser una de: {', '.join(sorted(keys))}")

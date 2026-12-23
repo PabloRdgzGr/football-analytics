@@ -16,6 +16,7 @@ ACCENT = "#C8F04A"      # lima de marca (titulares, no datos)
 GROUP_COLORS = {
     "Ataque": "#86AE27",
     "Creación": "#9C78F5",
+    "Posesión": "#9C78F5",
     "Defensa": "#1F8CC9",
 }
 

@@ -50,7 +50,8 @@ def player_report(player: pd.Series, pct: pd.DataFrame, shots: pd.DataFrame,
     draw_percentile_radar(ax_radar, pct)
     # leyenda de grupos (texto en tinta neutra, el marcador lleva el color)
     handles = [Line2D([], [], marker="o", ls="", markersize=9, markerfacecolor=c,
-                      markeredgecolor=c, label=g) for g, c in style.GROUP_COLORS.items()]
+                      markeredgecolor=c, label=g) for g, c in style.GROUP_COLORS.items()
+               if g in set(pct["group"])]
     fig.legend(handles=handles, loc="lower left", bbox_to_anchor=(0.04, 0.09), ncol=3,
                frameon=False, labelcolor=style.TEXT, fontsize=10.5, handletextpad=0.3)
 
@@ -75,7 +76,7 @@ def player_report(player: pd.Series, pct: pd.DataFrame, shots: pd.DataFrame,
         fig.text(x, 0.245, lab, fontsize=10.5, color=style.MUTED)
 
     fig.text(0.575, 0.19, "CONCLUSIÓN", fontsize=10, fontweight="bold", color=style.ACCENT)
-    text = textwrap.fill(conclusion(np_shots, pct), width=62)
+    text = textwrap.fill(conclusion(shots, pct, player["position_group"]), width=62)
     fig.text(0.575, 0.175, text, fontsize=12.5, color=style.TEXT, va="top", linespacing=1.4)
 
     fig.text(0.97, 0.035, "Datos: StatsBomb Open Data", fontsize=9.5,

@@ -15,7 +15,7 @@ python run.py          # o F5 en VS Code → "Lanzar la web"
 
 Se abre sola en el navegador (`http://127.0.0.1:8000`):
 
-- **Jugadores:** buscador con autocompletado, radar de percentiles interactivo, mapa de tiros (xG propio o de StatsBomb en cada tiro), goles vs. xG acumulados durante la temporada, conclusión automática y jugadores similares de cualquier liga.
+- **Jugadores:** buscador con autocompletado, **radar de percentiles adaptado a cada posición**, **mapas de calor** (toques y acciones defensivas) y flechas de pases y conducciones progresivas, mapa de tiros (xG propio o de StatsBomb en cada tiro), goles vs. xG acumulados durante la temporada, conclusión automática y jugadores similares de cualquier liga.
 - **Ranking:** los mejores por 90 minutos en cualquier métrica, filtrando por liga y posición.
 - **Simulador de xG:** colocas un tiro en el campo, ajustas defensores, portero y tipo de asistencia, y el modelo calcula al momento la probabilidad de gol.
 
@@ -33,21 +33,32 @@ La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs
 |---|---|
 | `data.py` | Descarga StatsBomb Open Data en paralelo, con reintentos y caché opcional |
 | `minutes.py` | Reconstruye los minutos jugados (once inicial, cambios y expulsiones) |
-| `metrics.py` | 12 métricas por jugador y partido → agregado de temporada y por 90 |
-| `percentiles.py` | Percentiles dentro de cada liga y grupo de posición, con mínimo de minutos |
+| `metrics.py` | 28 métricas por jugador y partido, rejillas de mapas de calor y acciones progresivas |
+| `percentiles.py` | Plantillas de radar por posición y percentiles por liga y posición (con métricas invertidas) |
 | `similarity.py` | Jugadores similares (similitud del coseno sobre el perfil de percentiles) |
 | `insights.py` | Conclusión automática en lenguaje natural |
 | `xg/` | Modelo de xG propio: variables con freeze frames, entrenamiento, evaluación y gráficos |
 | `viz/` | Radar de percentiles, mapa de tiros e informe completo (tema oscuro) |
 | `webapp/` | API REST (FastAPI + Pydantic) y web interactiva (HTML/CSS/JS + D3) |
 
-### Métricas
+### Un radar para cada posición
 
-- **Ataque:** goles sin penalti, xG sin penalti, tiros, toques en el área
-- **Creación:** pases clave, xA (xG de los tiros que genera el pase), pases progresivos, regates completados
-- **Defensa:** presiones, recuperaciones (recuperaciones + intercepciones ganadas), duelos aéreos ganados, bloqueos
+A un central no se le mide por sus goles. Cada grupo de posición tiene su propia plantilla de 12 métricas, y los percentiles se calculan solo frente a jugadores de su misma posición y liga (mínimo 900 minutos):
 
-> **Pase progresivo:** pase completado que reduce al menos un 25 % la distancia a la portería y termina en el último 60 % del campo (sin contar córners ni saques de banda).
+| Posición | Métricas |
+|---|---|
+| **Delanteros, extremos y mediapuntas** | goles y xG sin penalti, tiros, toques en el área · pases clave, xA, pases progresivos, regates · presiones, presión alta, recuperaciones, duelos aéreos |
+| **Centrocampistas** | pases clave, xA, regates · % de pase, pases progresivos, pases al último tercio, conducciones progresivas, pérdidas ↓ · entradas, intercepciones, recuperaciones, presiones |
+| **Laterales** | centros, pases al área, xA, regates · % de pase, pases progresivos, conducciones progresivas · entradas, intercepciones, presiones, duelos aéreos, veces regateado ↓ |
+| **Centrales** | % de pase, pases progresivos, pases largos, conducciones progresivas · duelos aéreos y % ganados, entradas, intercepciones, despejes, bloqueos, recuperaciones, veces regateado ↓ |
+
+↓ = menos es mejor (el percentil se invierte). La conclusión automática también cambia: en atacantes habla de definición frente al xG; en defensas y mediocentros, de sus dos puntos fuertes y su margen de mejora.
+
+![Ficha de un central: Virgil van Dijk](docs/img/web-defensa.png)
+
+> **Pase progresivo:** pase completado que reduce al menos un 25 % la distancia a la portería y termina en el último 60 % del campo (sin contar córners ni saques de banda). **Conducción progresiva:** acerca el balón al menos 10 yardas a portería y termina en el último 60 % del campo.
+>
+> **Mapas de calor:** se construyen con la posición de cada evento (rejilla de 5 × 5 yardas). Son datos de eventos, no de *tracking*: muestran dónde interviene el jugador, no por dónde corre sin balón.
 
 ## Modelo de xG propio
 
@@ -123,10 +134,10 @@ Competiciones disponibles: `premier-league-2015`, `la-liga-2015`, `serie-a-2015`
 
 | Jugador | Equipo | Liga | Similitud |
 |---|---|---|---|
-| Jaba Kankava | Stade de Reims | Ligue 1 | 87,3 |
-| Idrissa Gueye | Aston Villa | Premier League | 83,2 |
-| Asier Illarramendi | Real Sociedad | LaLiga | 82,9 |
-| Gabi Fernández | Atlético de Madrid | LaLiga | 82,3 |
+| Idrissa Gueye | Aston Villa | Premier League | 88,5 |
+| Jack Cork | Swansea City | Premier League | 85,0 |
+| Younousse Sankharé | Guingamp | Ligue 1 | 80,5 |
+| Jean-Daniel Akpa Akpro | Toulouse | Ligue 1 | 80,3 |
 
 ## Validación
 

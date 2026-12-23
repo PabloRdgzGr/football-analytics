@@ -58,7 +58,8 @@ def test_xa_is_credited_to_passer():
                                         "type": {"name": "Open Play"}}), "id": shot_id},
         ev("Half End", 90),
     ]
-    players, shots = match_tables(1, events)
+    tables = match_tables(1, events)
+    players, shots = tables["players"], tables["shots"]
     by_id = {p["player_id"]: p for p in players}
     assert by_id[1]["xa"] == pytest.approx(0.4)
     assert by_id[1]["key_passes"] == 1
@@ -91,3 +92,18 @@ def test_conclusion_few_shots():
     shots = pd.DataFrame({"is_goal": [False], "xg": [0.1], "shot_type": ["Open Play"]})
     pct = pd.DataFrame({"metric": ["Robos"], "percentile": [80]})
     assert conclusion(shots, pct).startswith("Apenas remata (1 tiros)")
+
+
+def test_lower_is_better_metrics_are_inverted():
+    df = pd.DataFrame({"player_id": [1, 2, 3], "minutes": [1000] * 3, "position_group": ["Centrales"] * 3,
+                       "dribbled_past_p90": [0.1, 0.5, 1.0], "aerials_won_p90": [1.0, 2.0, 3.0]})
+    pool = add_percentiles(df, min_minutes=900).set_index("player_id")
+    assert pool.loc[1, "dribbled_past_p90_pct"] == 100   # al que menos regatean, percentil más alto
+    assert pool.loc[3, "aerials_won_p90_pct"] == 100
+
+
+def test_position_templates_have_12_metrics():
+    from football_analytics.percentiles import METRICS, TEMPLATES
+    for group, tmpl in TEMPLATES.items():
+        assert len(tmpl) == 12, group
+        assert all(col in METRICS for col, _ in tmpl)

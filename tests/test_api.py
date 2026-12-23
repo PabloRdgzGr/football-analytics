@@ -27,11 +27,11 @@ def test_search_and_player_flow(client):
     pid = hits[0]["player_id"]
 
     p = client.get(f"/api/jugadores/{pid}").json()
-    assert p["kpis"]["goals"] == 19 and len(p["percentiles"]) == 12
+    assert p["kpis"][0]["value"] == 19 and len(p["percentiles"]) == 12
     assert all(0 <= x["percentile"] <= 100 for x in p["percentiles"])
 
     shots = client.get(f"/api/jugadores/{pid}/tiros").json()
-    assert len(shots) == p["kpis"]["shots"]
+    assert len(shots) == p["kpis"][2]["value"]
     assert client.get(f"/api/jugadores/{pid}/similares", params={"n": 5}).status_code == 200
 
 
@@ -50,3 +50,13 @@ def test_xg_endpoint(client):
     blocked = client.post("/api/xg", json={"x": 114, "y": 40, "defenders_in_cone": 4}).json()["xg"]
     assert near > far and near > blocked
     assert client.post("/api/xg", json={"x": 200}).status_code == 422
+
+
+def test_defender_gets_defensive_radar_and_heatmap(client):
+    pid = client.get("/api/jugadores", params={"q": "van dijk"}).json()[0]["player_id"]
+    p = client.get(f"/api/jugadores/{pid}").json()
+    keys = {m["key"] for m in p["percentiles"]}
+    assert "clearances_p90" in keys and "goals_p90" not in keys
+    heat = client.get(f"/api/jugadores/{pid}/mapa-calor", params={"tipo": "defensive"}).json()
+    assert heat["total"] > 0 and heat["thirds"][0] > heat["thirds"][2]   # defiende en su campo
+    assert client.get(f"/api/jugadores/{pid}/progresivos", params={"tipo": "carry"}).status_code == 200

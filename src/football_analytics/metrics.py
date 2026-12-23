@@ -27,11 +27,23 @@ POSITION_GROUPS = {
     "Porteros": {"Goalkeeper"},
 }
 
-# Métricas que se pasan a "por 90"
+# Métricas que se suman y se pasan a "por 90"
 COUNT_METRICS = [
-    "goals", "npxg", "shots", "box_touches", "key_passes", "xa",
-    "progressive_passes", "dribbles", "pressures", "recoveries", "aerials_won", "blocks",
+    # ataque
+    "goals", "npxg", "shots", "box_touches", "key_passes", "xa", "dribbles",
+    # posesión
+    "passes_attempted", "passes_completed", "progressive_passes", "final_third_passes",
+    "box_passes", "long_passes", "crosses", "progressive_carries", "turnovers", "touches",
+    # defensa
+    "pressures", "high_pressures", "recoveries", "tackles_won", "interceptions", "clearances",
+    "blocks", "aerials_won", "aerials_lost", "dribbled_past", "fouls",
 ]
+
+# Rejilla para mapas de calor: celdas de 5 x 5 yardas (24 x 16)
+GRID_X, GRID_Y = 24, 16
+TOUCH_TYPES = {"Pass", "Carry", "Shot", "Dribble", "Clearance", "Interception", "Ball Recovery",
+               "Block", "Miscontrol", "Dispossessed", "Ball Receipt*"}
+DEFENSIVE_TYPES = {"Pressure", "Interception", "Ball Recovery", "Block", "Clearance", "Foul Committed"}
 
 
 POSITION_ES = {
@@ -79,8 +91,28 @@ def _is_progressive(ev: dict) -> bool:
     return x1 >= 48 and _dist(x1, y1) <= 0.75 * _dist(x0, y0)
 
 
-def match_player_stats(events: list[dict]) -> dict[int, dict]:
+def _completed(p: dict) -> bool:
+    return "outcome" not in p
+
+
+def _is_progressive_carry(ev: dict) -> bool:
+    """Conducción que acerca el balón al menos 10 yardas a portería y acaba en el último 60 %."""
+    (x0, y0), (x1, y1) = ev["location"][:2], ev["carry"]["end_location"][:2]
+    return x1 >= 48 and _dist(x0, y0) - _dist(x1, y1) >= 10
+
+
+def _cell(loc) -> tuple[int, int]:
+    return min(int(loc[0] // 5), GRID_X - 1), min(int(loc[1] // 5), GRID_Y - 1)
+
+
+def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:
+    """Recorre los eventos de un partido.
+
+    Devuelve (métricas por jugador, rejillas por jugador, acciones progresivas).
+    """
     stats: dict[int, dict] = defaultdict(lambda: defaultdict(float))
+    grids: dict[tuple, int] = defaultdict(int)       # (player, tipo, gx, gy) -> n
+    progressive: list[dict] = []                     # flechas de pases/conducciones progresivas
     shot_xg = {ev["id"]: ev["shot"].get("statsbomb_xg", 0.0)
                for ev in events if ev["type"]["name"] == "Shot"}
 
@@ -89,56 +121,95 @@ def match_player_stats(events: list[dict]) -> dict[int, dict]:
             continue
         pid, etype, s = ev["player"]["id"], ev["type"]["name"], stats[ev["player"]["id"]]
         loc = ev.get("location")
+        failed_receipt = etype == "Ball Receipt*" and "ball_receipt" in ev
 
-        if etype in ("Pass", "Carry", "Ball Receipt*", "Shot", "Dribble") and _in_box(loc):
-            if etype != "Ball Receipt*" or "ball_receipt" not in ev:  # recepción fallida no cuenta
+        if loc and etype in TOUCH_TYPES and not failed_receipt:
+            s["touches"] += 1
+            grids[(pid, "touches", *_cell(loc))] += 1
+            if _in_box(loc) and etype in ("Pass", "Carry", "Ball Receipt*", "Shot", "Dribble"):
                 s["box_touches"] += 1
+        if loc and etype in DEFENSIVE_TYPES:
+            grids[(pid, "defensive", *_cell(loc))] += 1
 
         if etype == "Shot":
             shot = ev["shot"]
-            penalty = shot.get("type", {}).get("name") == "Penalty"
             s["shots"] += 1
-            if not penalty:
+            if shot.get("type", {}).get("name") != "Penalty":
                 s["npxg"] += shot.get("statsbomb_xg", 0.0)
                 s["goals"] += shot["outcome"]["name"] == "Goal"
-            if shot.get("aerial_won"):
-                s["aerials_won"] += 1
+            s["aerials_won"] += bool(shot.get("aerial_won"))
         elif etype == "Pass":
             p = ev["pass"]
+            ptype = p.get("type", {}).get("name")
+            s["aerials_won"] += bool(p.get("aerial_won"))
             if p.get("shot_assist") or p.get("goal_assist"):
                 s["key_passes"] += 1
                 s["xa"] += shot_xg.get(p.get("assisted_shot_id"), 0.0)
+            if ptype == "Throw-in":
+                continue
+            s["passes_attempted"] += 1
+            if not _completed(p):
+                continue
+            s["passes_completed"] += 1
+            (x0, y0), (x1, y1) = loc[:2], p["end_location"][:2]
             if _is_progressive(ev):
                 s["progressive_passes"] += 1
-            if p.get("aerial_won"):
-                s["aerials_won"] += 1
+                progressive.append({"player_id": pid, "kind": "pass", "x": x0, "y": y0, "end_x": x1, "end_y": y1})
+            if x0 < 80 <= x1:
+                s["final_third_passes"] += 1
+            if _in_box(p["end_location"]) and not _in_box(loc) and ptype != "Corner":
+                s["box_passes"] += 1
+            if p.get("length", 0) >= 30:
+                s["long_passes"] += 1
+            if p.get("cross"):
+                s["crosses"] += 1
+        elif etype == "Carry":
+            if _is_progressive_carry(ev):
+                s["progressive_carries"] += 1
+                (x0, y0), (x1, y1) = loc[:2], ev["carry"]["end_location"][:2]
+                progressive.append({"player_id": pid, "kind": "carry", "x": x0, "y": y0, "end_x": x1, "end_y": y1})
         elif etype == "Dribble" and ev["dribble"]["outcome"]["name"] == "Complete":
             s["dribbles"] += 1
         elif etype == "Pressure":
             s["pressures"] += 1
+            s["high_pressures"] += loc[0] >= 80
         elif etype == "Ball Recovery" and not ev.get("ball_recovery", {}).get("recovery_failure"):
             s["recoveries"] += 1
         elif etype == "Interception" and ev["interception"]["outcome"]["name"] in ("Won", "Success In Play", "Success Out"):
-            s["recoveries"] += 1
+            s["interceptions"] += 1
+        elif etype == "Duel":
+            d = ev["duel"]
+            dtype, outcome = d.get("type", {}).get("name"), d.get("outcome", {}).get("name")
+            if dtype == "Aerial Lost":
+                s["aerials_lost"] += 1
+            elif dtype == "Tackle" and outcome in ("Won", "Success", "Success In Play", "Success Out"):
+                s["tackles_won"] += 1
+                grids[(pid, "defensive", *_cell(loc))] += 1
         elif etype == "Block":
             s["blocks"] += 1
-        elif etype == "Clearance" and ev.get("clearance", {}).get("aerial_won"):
-            s["aerials_won"] += 1
-        elif etype == "Duel" and ev["duel"].get("type", {}).get("name") == "Aerial Lost":
-            pass  # perdido: no suma
-        elif etype == "Miscontrol" and ev.get("miscontrol", {}).get("aerial_won"):
-            s["aerials_won"] += 1
-    return stats
+        elif etype == "Clearance":
+            s["clearances"] += 1
+            s["aerials_won"] += bool(ev.get("clearance", {}).get("aerial_won"))
+        elif etype == "Miscontrol":
+            s["turnovers"] += 1
+            s["aerials_won"] += bool(ev.get("miscontrol", {}).get("aerial_won"))
+        elif etype == "Dispossessed":
+            s["turnovers"] += 1
+        elif etype == "Dribbled Past":
+            s["dribbled_past"] += 1
+        elif etype == "Foul Committed":
+            s["fouls"] += 1
+    return stats, grids, progressive
 
 
-def match_tables(match_id: int, events: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Procesa un partido y devuelve (filas jugador-partido, filas de tiros).
+def match_tables(match_id: int, events: list[dict]) -> dict[str, list[dict]]:
+    """Procesa un partido y devuelve sus tablas: players, shots, grids y progressive.
 
     Es la unidad del pipeline: cada partido se procesa y se descarta, así se
     pueden recorrer ligas enteras sin cargar gigas de JSON en memoria.
     """
     mins = minutes_played(events)
-    stats = match_player_stats(events)
+    stats, grids, progressive = match_player_stats(events)
     positions = primary_positions(events)
     player_rows = []
     for pid, m in mins.items():
@@ -175,7 +246,11 @@ def match_tables(match_id: int, events: list[dict]) -> tuple[list[dict], list[di
             "under_pressure": bool(ev.get("under_pressure", False)),
             **shot_features(ev, events_by_id),
         })
-    return player_rows, shot_rows
+    grid_rows = [{"match_id": match_id, "player_id": p, "kind": k, "gx": gx, "gy": gy, "n": n}
+                 for (p, k, gx, gy), n in grids.items()]
+    for row in progressive:
+        row["match_id"] = match_id
+    return {"players": player_rows, "shots": shot_rows, "grids": grid_rows, "progressive": progressive}
 
 
 def aggregate_players(player_match: pd.DataFrame) -> pd.DataFrame:
@@ -199,4 +274,8 @@ def aggregate_players(player_match: pd.DataFrame) -> pd.DataFrame:
     df["position_group"] = df["position"].map(position_group)
     for m in COUNT_METRICS:
         df[f"{m}_p90"] = df[m] / df["minutes"] * 90
+    # ratios (no por 90)
+    df["pass_pct"] = (df["passes_completed"] / df["passes_attempted"].where(df["passes_attempted"] > 0) * 100).fillna(0)
+    aerials = df["aerials_won"] + df["aerials_lost"]
+    df["aerial_pct"] = (df["aerials_won"] / aerials.where(aerials > 0) * 100).fillna(0)
     return df.sort_values("minutes", ascending=False).reset_index(drop=True)

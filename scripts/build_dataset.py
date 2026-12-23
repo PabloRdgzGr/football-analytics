@@ -7,6 +7,8 @@ Uso:
 Genera en data/processed/<slug>/:
     player_match.parquet  (una fila por jugador y partido)
     shots.parquet         (una fila por tiro)
+    grids.parquet         (mapas de calor: toques y acciones defensivas por celda de 5 yardas)
+    progressive.parquet   (pases y conducciones progresivas, con origen y destino)
     players.parquet       (temporada agregada, por 90)
 """
 from __future__ import annotations
@@ -44,20 +46,25 @@ def build(slug: str, workers: int) -> None:
     ids = matches["match_id"].tolist()
     print(f"[{label}] {len(ids)} partidos")
 
-    players, shots, t0 = [], [], time.time()
+    tables = {"players": [], "shots": [], "grids": [], "progressive": []}
+    t0 = time.time()
     for i, (mid, evs) in enumerate(data.iter_events(ids, workers=workers), 1):
-        p, s = match_tables(mid, evs)
-        players += p
-        shots += s
+        for name, rows in match_tables(mid, evs).items():
+            tables[name] += rows
         if i % 25 == 0 or i == len(ids):
             print(f"  {i}/{len(ids)} partidos · {time.time() - t0:.0f}s", flush=True)
 
     out = OUT_DIR / slug
     out.mkdir(parents=True, exist_ok=True)
-    pm = pd.DataFrame(players).assign(competition=label)
-    sh = pd.DataFrame(shots).assign(competition=label)
+    pm = pd.DataFrame(tables["players"]).assign(competition=label)
+    sh = pd.DataFrame(tables["shots"]).assign(competition=label)
     pm.to_parquet(out / "player_match.parquet", index=False)
     sh.to_parquet(out / "shots.parquet", index=False)
+    # rejillas de mapas de calor sumadas por temporada (jugador, tipo, celda)
+    grids = (pd.DataFrame(tables["grids"]).groupby(["player_id", "kind", "gx", "gy"], as_index=False)["n"].sum())
+    grids.astype({"gx": "int8", "gy": "int8", "n": "int32"}).to_parquet(out / "grids.parquet", index=False)
+    prog = pd.DataFrame(tables["progressive"]).round(1)
+    prog.to_parquet(out / "progressive.parquet", index=False)
     aggregate_players(pm).to_parquet(out / "players.parquet", index=False)
     matches.to_parquet(out / "matches.parquet", index=False)
     print(f"  ✓ guardado en {out.relative_to(ROOT)}")

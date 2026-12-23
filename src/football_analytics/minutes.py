@@ -33,13 +33,13 @@ def minutes_played(match_events: list[dict]) -> dict[int, dict]:
             for slot in ev["tactics"]["lineup"]:
                 pid = slot["player"]["id"]
                 start[pid] = 0.0
-                info[pid] = {"name": slot["player"]["name"], "team": ev["team"]["name"]}
+                info[pid] = {"name": slot["player"]["name"].replace("''", "'"), "team": ev["team"]["name"]}
         elif etype == "Substitution":
             off = ev["player"]["id"]
             on = ev["substitution"]["replacement"]
             end[off] = _clock(ev)
             start[on["id"]] = _clock(ev)
-            info[on["id"]] = {"name": on["name"], "team": ev["team"]["name"]}
+            info[on["id"]] = {"name": on["name"].replace("''", "'"), "team": ev["team"]["name"]}
         elif _is_red_card(ev) and "player" in ev:
             end[ev["player"]["id"]] = _clock(ev)
 

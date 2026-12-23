@@ -52,7 +52,7 @@
           <div class="legend" id="radar-legend"></div>
         </article>
 
-        <article class="card">
+        <article class="card" id="card-shots">
           <header class="card-head row">
             <div>
               <h2>Mapa de tiros</h2>
@@ -75,13 +75,32 @@
         </article>
       </div>
 
-      <article class="card">
-        <header class="card-head">
-          <h2>Jugadores similares</h2>
-          <p class="muted">Misma posición, cualquier liga · similitud del coseno sobre el perfil de percentiles</p>
-        </header>
-        <div id="similar" class="similar"></div>
-      </article>
+      <div class="grid">
+        <article class="card" id="card-heat">
+          <header class="card-head row">
+            <div>
+              <h2>Mapa de calor</h2>
+              <p class="muted" id="heat-sub"></p>
+            </div>
+            <div class="toggle" id="heat-kind">
+              <button class="active" data-kind="touches">Toques</button>
+              <button data-kind="defensive">Acciones defensivas</button>
+              <button data-kind="pass">Pases prog.</button>
+              <button data-kind="carry">Conducciones prog.</button>
+            </div>
+          </header>
+          <div id="heatmap" class="chart"></div>
+          <div id="heat-stats" class="heat-stats"></div>
+        </article>
+
+        <article class="card">
+          <header class="card-head">
+            <h2>Jugadores similares</h2>
+            <p class="muted">Misma posición, cualquier liga · similitud del coseno sobre las 12 métricas de su posición</p>
+          </header>
+          <div id="similar" class="similar"></div>
+        </article>
+      </div>
     </section>
 
     <!-- ============ RANKING ============ -->
@@ -99,7 +118,7 @@
           </div>
         </header>
         <table class="table">
-          <thead><tr><th>#</th><th>Jugador</th><th>Equipo</th><th>Liga</th><th>Posición</th><th class="num">Minutos</th><th class="num">Por 90</th><th>Percentil</th></tr></thead>
+          <thead><tr><th>#</th><th>Jugador</th><th>Equipo</th><th>Liga</th><th>Posición</th><th class="num">Minutos</th><th class="num" id="rk-unit">Por 90</th><th>Percentil</th></tr></thead>
           <tbody id="rk-body"></tbody>
         </table>
       </div>

@@ -1,6 +1,6 @@
 /* Football Analytics · interfaz web (vanilla JS + D3) */
 
-const GROUP_COLORS = { "Ataque": "#86AE27", "Creación": "#9C78F5", "Defensa": "#1F8CC9" };
+const GROUP_COLORS = { "Ataque": "#86AE27", "Creación": "#9C78F5", "Posesión": "#9C78F5", "Defensa": "#1F8CC9" };
 const C = { bg: "#0F1420", panel: "#161D2E", line: "#2A3349", text: "#E8ECF4", muted: "#8C96AB", accent: "#C8F04A" };
 const OUTCOME = { "Goal": "Gol", "Saved": "Parada", "Off T": "Fuera", "Blocked": "Bloqueado", "Post": "Al poste",
   "Wayward": "Desviado", "Saved Off Target": "Parada (fuera)", "Saved to Post": "Parada al poste" };
@@ -16,7 +16,7 @@ d3.timeFormatDefaultLocale({
   shortMonths: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
 });
 
-const state = { meta: null, player: null, shots: [], xgSource: "xg_model" };
+const state = { meta: null, player: null, shots: [], xgSource: "xg_model", heatKind: "touches" };
 
 // ---------- utilidades ----------
 const $ = (sel) => document.querySelector(sel);
@@ -104,24 +104,24 @@ async function loadPlayer(id) {
   $("#p-name").textContent = p.player;
   $("#p-meta").textContent = `${p.team} · ${p.competition} · ${p.position} · ${p.minutes.toLocaleString("es-ES")} min en ${p.matches} partidos`;
   $("#radar-sub").textContent = `vs. ${p.pool_size} ${p.position_group.toLowerCase()} de la ${p.competition} · mínimo ${p.min_minutes} min · valores por 90`;
-  const k = p.kpis;
-  const kpis = [
-    [k.goals, "Goles sin penalti" + (k.penalty_goals ? ` (+${k.penalty_goals} pen.)` : "")],
-    [fmt(k.xg_model), "xG propio"],
-    [k.shots, "Tiros"],
-    [fmt(k.xa), "xA"],
-    [k.key_passes, "Pases clave"],
-  ];
-  $("#p-kpis").innerHTML = kpis.map(([v, l]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join("");
+  $("#p-kpis").innerHTML = p.kpis.map((k) =>
+    `<div class="kpi"><b>${Number.isInteger(k.value) ? k.value : fmt(k.value)}</b><span>${escapeHtml(k.label)}</span></div>`).join("");
   $("#p-conclusion").textContent = p.conclusion;
+  // en defensas y mediocentros el mapa de calor dice más que el de tiros: se sube arriba
+  const attacking = ["Delanteros", "Extremos", "Mediapuntas"].includes(p.position_group);
+  const [shotCard, heatCard] = [$("#card-shots"), $("#card-heat")];
+  const [topGrid, bottomGrid] = document.querySelectorAll("#view-player .grid");
+  if (attacking) { topGrid.appendChild(shotCard); bottomGrid.prepend(heatCard); }
+  else { topGrid.appendChild(heatCard); bottomGrid.prepend(shotCard); }
   drawRadar(p.percentiles);
   drawShotMap();
   drawCumulative();
   drawSimilar(similar);
+  drawHeat();
 }
 
 function drawRadar(pcts) {
-  const W = 620, H = 600, cx = W / 2, cy = H / 2 + 6, r0 = 46, R = 210;
+  const W = 700, H = 600, cx = W / 2, cy = H / 2 + 6, r0 = 46, R = 210;
   const n = pcts.length, step = (2 * Math.PI) / n;
   const rad = (p) => r0 + (R - r0) * (p / 100);
   const root = d3.select("#radar").html("").append("svg").attr("viewBox", `0 0 ${W} ${H}`)
@@ -167,13 +167,15 @@ function drawRadar(pcts) {
     .attr("d", (d, i) => arc({ innerRadius: r0, outerRadius: R + 50, startAngle: i * step, endAngle: (i + 1) * step }))
     .attr("fill", "transparent")
     .on("mousemove", (ev, d) => showTip(
-      `<b>${d.metric}</b><br>${fmt(d.value, 2)} por 90<br><span class="t-muted">Percentil ${d.percentile} · ${d.group}</span>`, ev))
+      `<b>${d.metric}</b><br>${d.unit === "%" ? fmt(d.value, 1) + " %" : fmt(d.value, 2) + " por 90"}<br>
+      <span class="t-muted">Percentil ${d.percentile} · ${d.group}${d.lower_is_better ? " · menos es mejor" : ""}</span>`, ev))
     .on("mouseleave", hideTip);
 
   g.append("circle").attr("r", r0 - 4).attr("fill", C.panel);
 
-  $("#radar-legend").innerHTML = Object.entries(GROUP_COLORS)
-    .map(([gname, c]) => `<span><i style="background:${c}"></i>${gname}</span>`).join("");
+  const groups = [...new Set(pcts.map((d) => d.group))];
+  $("#radar-legend").innerHTML = groups
+    .map((gname) => `<span><i style="background:${GROUP_COLORS[gname]}"></i>${gname}</span>`).join("");
 }
 
 // campo vertical (media parte) con coordenadas StatsBomb
@@ -368,16 +370,102 @@ function drawSimilar(items) {
   }));
 }
 
+// ---------- mapa de calor (campo completo, ataque hacia la derecha) ----------
+function drawFullPitch(container, k = 6, pad = 12) {
+  const W = 120 * k + pad * 2, H = 80 * k + pad * 2;
+  const svg = d3.select(container).html("").append("svg").attr("viewBox", `0 0 ${W} ${H}`);
+  const px = (x, y) => [pad + x * k, pad + y * k];
+  svg.append("clipPath").attr("id", "pitch-clip").append("rect").attr("x", pad).attr("y", pad).attr("width", 120 * k).attr("height", 80 * k);
+  const heat = svg.append("g").attr("clip-path", "url(#pitch-clip)");
+  const lines = svg.append("g").attr("fill", "none").attr("stroke", C.line).attr("stroke-width", 1.5);
+  const rect = (x0, y0, x1, y1) => { const [a, b] = px(x0, y0), [c, d] = px(x1, y1); lines.append("rect").attr("x", a).attr("y", b).attr("width", c - a).attr("height", d - b); };
+  rect(0, 0, 120, 80); rect(0, 18, 18, 62); rect(102, 18, 120, 62); rect(0, 30, 6, 50); rect(114, 30, 120, 50);
+  const [mx0, my0] = px(60, 0), [, my1] = px(60, 80);
+  lines.append("line").attr("x1", mx0).attr("x2", mx0).attr("y1", my0).attr("y2", my1);
+  const [cx, cy] = px(60, 40);
+  lines.append("circle").attr("cx", cx).attr("cy", cy).attr("r", 10 * k);
+  const arrows = svg.append("g");
+  svg.append("text").attr("x", W - pad - 8).attr("y", pad + 18).attr("text-anchor", "end")
+    .attr("fill", C.muted).attr("font-size", 13).text("Ataque →");
+  return { svg, px, k, heat, arrows, W, H };
+}
+
+const HEAT_SUB = {
+  touches: "Toques de balón: pases, recepciones, conducciones, tiros, regates…",
+  defensive: "Presiones, entradas, intercepciones, recuperaciones, bloqueos, despejes y faltas",
+  pass: "Pases completados que acercan el balón a portería al menos un 25 %",
+  carry: "Conducciones que acercan el balón al menos 10 yardas a portería",
+};
+
+async function drawHeat() {
+  const id = state.player.player_id, kind = state.heatKind;
+  $("#heat-sub").textContent = HEAT_SUB[kind];
+  const P = drawFullPitch("#heatmap");
+  if (kind === "pass" || kind === "carry") {
+    const acts = await api(`/api/jugadores/${id}/progresivos?tipo=${kind}`);
+    const color = kind === "pass" ? C.accent : "#9C78F5";
+    P.svg.append("defs").append("marker").attr("id", `arrow-${kind}`).attr("viewBox", "0 0 10 10").attr("refX", 8).attr("refY", 5)
+      .attr("markerWidth", 5).attr("markerHeight", 5).attr("orient", "auto-start-reverse")
+      .append("path").attr("d", "M0,0L10,5L0,10Z").attr("fill", color);
+    P.arrows.selectAll("line").data(acts).join("line")
+      .attr("x1", (d) => P.px(d.x, d.y)[0]).attr("y1", (d) => P.px(d.x, d.y)[1])
+      .attr("x2", (d) => P.px(d.end_x, d.end_y)[0]).attr("y2", (d) => P.px(d.end_x, d.end_y)[1])
+      .attr("stroke", color).attr("stroke-width", 1.6).attr("stroke-opacity", acts.length > 150 ? 0.35 : 0.6)
+      .attr("marker-end", `url(#arrow-${kind})`);
+    const ends = [0, 0, 0];
+    acts.forEach((a) => { ends[a.end_x < 40 ? 0 : a.end_x < 80 ? 1 : 2] += 1; });
+    drawHeatStats(acts.length, ends, null, kind === "pass" ? "pases progresivos" : "conducciones progresivas", "Dónde terminan");
+    return;
+  }
+  const h = await api(`/api/jugadores/${id}/mapa-calor?tipo=${kind}`);
+  const max = d3.max(h.grid.flat()) || 1;
+  const color = d3.scaleSequential(d3.interpolateRgbBasis(["#161D2E", "#2E3A1A", "#6E8F22", "#A8D13A", "#E4FF8A"])).domain([0, 1]);
+  P.svg.append("defs").append("filter").attr("id", "blur").attr("x", "-10%").attr("y", "-10%").attr("width", "120%").attr("height", "120%")
+    .append("feGaussianBlur").attr("stdDeviation", P.k * 2.6);
+  const cells = [];
+  h.grid.forEach((row, gy) => row.forEach((n, gx) => cells.push({ gx, gy, n })));
+  P.heat.append("g").attr("filter", "url(#blur)").selectAll("rect").data(cells).join("rect")
+    .attr("x", (d) => P.px(d.gx * 5, 0)[0]).attr("y", (d) => P.px(0, d.gy * 5)[1])
+    .attr("width", 5 * P.k + 0.5).attr("height", 5 * P.k + 0.5)
+    .attr("fill", (d) => color(Math.pow(d.n / max, 0.75)));
+  // tooltip por celda (zonas invisibles por encima)
+  P.svg.append("g").selectAll("rect").data(cells).join("rect")
+    .attr("x", (d) => P.px(d.gx * 5, 0)[0]).attr("y", (d) => P.px(0, d.gy * 5)[1])
+    .attr("width", 5 * P.k).attr("height", 5 * P.k).attr("fill", "transparent")
+    .on("mousemove", (ev, d) => showTip(`<b>${d.n}</b> acciones<br><span class="t-muted">${fmt(d.n / Math.max(h.total, 1) * 100, 1)} % del total</span>`, ev))
+    .on("mouseleave", hideTip);
+  drawHeatStats(h.total, h.thirds, h.lanes, kind === "touches" ? "toques" : "acciones defensivas", "Por tercios del campo");
+}
+
+function drawHeatStats(total, thirds, lanes, noun, title) {
+  const bar = (vals, labels) => {
+    const sum = d3.sum(vals) || 1;
+    return `<div class="split">${vals.map((v) => `<div style="flex:${Math.max(v / sum, 0.06)};opacity:${0.45 + 0.55 * (v / sum)}">${Math.round(v / sum * 100)}%</div>`).join("")}</div>
+      <div class="split-labels">${labels.map((l) => `<span>${l}</span>`).join("")}</div>`;
+  };
+  $("#heat-stats").innerHTML = `
+    <div><h4>${title} · ${total.toLocaleString("es-ES")} ${noun}</h4>${bar(thirds, ["Defensivo", "Medio", "Ataque"])}</div>
+    ${lanes ? `<div><h4>Por carriles</h4>${bar(lanes, ["Banda izq.", "Centro", "Banda der."])}</div>` : ""}`;
+}
+
+document.querySelectorAll("#heat-kind button").forEach((b) => b.addEventListener("click", () => {
+  state.heatKind = b.dataset.kind;
+  document.querySelectorAll("#heat-kind button").forEach((x) => x.classList.toggle("active", x === b));
+  drawHeat();
+}));
+
 // ---------- ranking ----------
 async function loadRanking() {
   const metric = $("#rk-metric").value, group = $("#rk-group").value, league = $("#rk-league").value;
   const rows = await api(`/api/ranking?metrica=${metric}&grupo=${encodeURIComponent(group)}&liga=${encodeURIComponent(league)}&limit=25`);
-  const color = GROUP_COLORS[state.meta.metrics.find((m) => m.key === metric).group];
+  const meta = state.meta.metrics.find((m) => m.key === metric);
+  const color = GROUP_COLORS[meta.group];
+  $("#rk-unit").textContent = meta.unit === "%" ? "%" : "Por 90";
   $("#rk-body").innerHTML = rows.map((r, i) => `
     <tr data-id="${r.player_id}">
       <td class="muted">${i + 1}</td><td><b>${escapeHtml(r.player)}</b></td><td>${escapeHtml(r.team)}</td>
       <td class="muted">${escapeHtml(r.competition.replace(" 15/16", ""))}</td><td class="muted">${escapeHtml(r.position)}</td>
-      <td class="num">${Math.round(r.minutes).toLocaleString("es-ES")}</td><td class="num"><b>${fmt(r.value, 2)}</b></td>
+      <td class="num">${Math.round(r.minutes).toLocaleString("es-ES")}</td><td class="num"><b>${fmt(r.value, meta.unit === "%" ? 1 : 2)}</b></td>
       <td><div class="pct"><div class="track"><div style="width:${r.percentile}%;background:${color}"></div></div>${r.percentile}</div></td>
     </tr>`).join("");
   document.querySelectorAll("#rk-body tr").forEach((tr) => tr.addEventListener("click", () => pick(tr.dataset.id)));
@@ -456,7 +544,8 @@ window.addEventListener("hashchange", route);
     $("#rk-league").add(new Option(lg, lg));
   }
   state.meta.groups.forEach((g) => $("#rk-group").add(new Option(g, g)));
-  state.meta.metrics.forEach((m) => $("#rk-metric").add(new Option(`${m.label} (${m.group})`, m.key)));
+  state.meta.metrics.forEach((m) => $("#rk-metric").add(
+    new Option(`${m.label}${m.unit === "%" ? "" : " por 90"}${m.lower_is_better ? " (menos es mejor)" : ""}`, m.key)));
   if (!location.hash) {
     const [first] = await api("/api/jugadores?q=vardy&limit=1");
     location.hash = `#/jugador/${first.player_id}`;
