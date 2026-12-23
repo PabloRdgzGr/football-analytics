@@ -89,7 +89,7 @@ def plot_feature_importance(model, columns: list[str], out: Path, top: int = 12)
     plt.close(fig)
 
 
-def _synthetic_shots(xs, ys, shots: pd.DataFrame, defenders_in_cone: int = 1) -> pd.DataFrame:
+def synthetic_shots(xs, ys, shots: pd.DataFrame, defenders_in_cone: int = 1) -> pd.DataFrame:
     """Tiros ficticios en posiciones dadas, con un contexto 'típico' de jugada abierta."""
     df = pd.DataFrame({"x": xs, "y": ys})
     df["distance"] = [distance(x, y) for x, y in zip(xs, ys)]
@@ -115,7 +115,7 @@ def plot_xg_map(model, columns: list[str], shots: pd.DataFrame, out: Path) -> No
     """Probabilidad de gol según la posición (tiro con el pie, jugada abierta, 1 defensor tapando)."""
     style.apply()
     gx, gy = np.meshgrid(np.arange(80.5, 120, 1.0), np.arange(0.5, 80, 1.0))
-    syn = _synthetic_shots(gx.ravel(), gy.ravel(), shots)
+    syn = synthetic_shots(gx.ravel(), gy.ravel(), shots)
     p = model.predict_proba(design_matrix(syn, columns))[:, 1]
 
     pitch = VerticalPitch(pitch_type="statsbomb", half=True, pitch_color=style.BG,
@@ -132,7 +132,7 @@ def plot_xg_map(model, columns: list[str], shots: pd.DataFrame, out: Path) -> No
     cbar.set_label("Probabilidad de gol (xG)", color=style.MUTED, fontsize=10)
 
     for x, y in [(108, 40), (102, 40), (96, 40), (114, 40), (106, 22)]:
-        val = model.predict_proba(design_matrix(_synthetic_shots([x], [y], shots), columns))[:, 1][0]
+        val = model.predict_proba(design_matrix(synthetic_shots([x], [y], shots), columns))[:, 1][0]
         pitch.annotate(f"{val:.2f}".replace(".", ","), (x, y), ax=ax, ha="center", va="center",
                        fontsize=10, fontweight="bold", color=style.BG, zorder=4,
                        bbox=dict(boxstyle="round,pad=0.25", fc=style.TEXT, ec="none"))
@@ -151,7 +151,7 @@ def plot_defence_effect(model, columns: list[str], shots: pd.DataFrame, out: Pat
     n_def = np.arange(0, 5)
     for (dist, color) in zip([8, 12, 18], SERIES):
         vals = [model.predict_proba(design_matrix(
-            _synthetic_shots([120 - dist], [40], shots, defenders_in_cone=int(n)), columns))[:, 1][0]
+            synthetic_shots([120 - dist], [40], shots, defenders_in_cone=int(n)), columns))[:, 1][0]
             for n in n_def]
         ax.plot(n_def, vals, marker="o", ms=8, lw=2, color=color,
                 markeredgecolor=style.BG, markeredgewidth=2)

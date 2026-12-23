@@ -1,0 +1,111 @@
+"""API y web de Football Analytics (FastAPI).
+
+Arranque: python run.py   (o F5 en VS Code → "Lanzar la web")
+Documentación interactiva de la API: http://127.0.0.1:8000/docs
+"""
+from __future__ import annotations
+
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from webapp.service import DataService  # noqa: E402
+
+STATIC = Path(__file__).parent / "static"
+state: dict = {}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    state["data"] = DataService()       # carga Parquet + modelo una sola vez
+    yield
+    state.clear()
+
+
+app = FastAPI(
+    title="Football Analytics API",
+    description="Percentiles, tiros, jugadores similares y modelo de xG propio "
+                "(StatsBomb Open Data, 4 ligas 15/16).",
+    version="0.3.0",
+    lifespan=lifespan,
+)
+
+
+def data() -> DataService:
+    return state["data"]
+
+
+# ---------- modelos de entrada (la validación la hace Pydantic) ----------
+class ShotIn(BaseModel):
+    x: float = Field(108, ge=60, le=120, description="Coordenada StatsBomb (portería en x=120)")
+    y: float = Field(40, ge=0, le=80)
+    is_header: bool = False
+    first_time: bool = False
+    one_on_one: bool = False
+    defenders_in_cone: int = Field(1, ge=0, le=6, description="Defensores entre balón y portería")
+    defenders_close: int = Field(0, ge=0, le=4, description="Defensores a menos de 3 yardas")
+    gk_dist_to_goal: float = Field(1.5, ge=0, le=20, description="Cuánto ha salido el portero (yardas)")
+    assist_type: Literal["none", "pass", "cross", "through_ball", "cutback", "set_piece"] = "pass"
+
+
+# ---------- endpoints ----------
+@app.get("/api/meta", tags=["meta"])
+def meta():
+    d = data()
+    return {"leagues": d.leagues, "groups": d.groups, "metrics": d.metrics(), "min_minutes": 900}
+
+
+@app.get("/api/jugadores", tags=["jugadores"])
+def buscar(q: str = "", liga: str | None = None, limit: int = Query(12, ge=1, le=50)):
+    return data().search(q, liga, limit)
+
+
+@app.get("/api/jugadores/{player_id}", tags=["jugadores"])
+def ficha(player_id: int):
+    out = data().player(player_id)
+    if out is None:
+        raise HTTPException(404, f"No hay ningún jugador {player_id} con ≥900 minutos")
+    return out
+
+
+@app.get("/api/jugadores/{player_id}/tiros", tags=["jugadores"])
+def tiros(player_id: int):
+    return data().player_shots(player_id)
+
+
+@app.get("/api/jugadores/{player_id}/similares", tags=["jugadores"])
+def similares(player_id: int, n: int = Query(8, ge=1, le=30)):
+    return data().similar(player_id, n)
+
+
+@app.get("/api/ranking", tags=["ranking"])
+def ranking(metrica: str = "goals_p90", liga: str | None = None, grupo: str | None = None,
+            limit: int = Query(25, ge=1, le=100)):
+    keys = {m["key"] for m in data().metrics()}
+    if metrica not in keys:
+        raise HTTPException(400, f"'metrica' debe ser una de: {', '.join(sorted(keys))}")
+    return data().ranking(metrica, liga, grupo, limit)
+
+
+@app.post("/api/xg", tags=["modelo xG"])
+def xg(shot: ShotIn):
+    """Probabilidad de gol de un tiro según el modelo propio (XGBoost)."""
+    return data().predict_shot(shot.model_dump())
+
+
+# ---------- web ----------
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(STATIC / "index.html")

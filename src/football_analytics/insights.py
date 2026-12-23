@@ -15,7 +15,9 @@ def conclusion(player_shots: pd.DataFrame, pct: pd.DataFrame) -> str:
     goals, xg = int(np_shots["is_goal"].sum()), np_shots["xg"].sum()
     diff = goals - xg
 
-    if diff >= 0.75:
+    if len(np_shots) < 5:
+        finishing = f"Apenas remata ({len(np_shots)} tiros)"
+    elif diff >= 0.75:
         finishing = f"Marca por encima de su xG ({fmt(diff, 1, sign=True)})"
     elif diff <= -0.75:
         finishing = f"Marca por debajo de su xG ({fmt(diff, 1, sign=True)})"

@@ -80,8 +80,14 @@ def test_percentiles_respect_minimum_minutes():
 
 def test_conclusion_and_spanish_format():
     assert fmt(1.25, 1, sign=True) == "+1,2" or fmt(1.25, 1, sign=True) == "+1,3"
-    shots = pd.DataFrame({"is_goal": [True, True, False], "xg": [0.3, 0.2, 0.1],
-                          "shot_type": ["Open Play"] * 3})
+    shots = pd.DataFrame({"is_goal": [True, True, False, False, False, False],
+                          "xg": [0.3, 0.2, 0.1, 0.05, 0.05, 0.05], "shot_type": ["Open Play"] * 6})
     pct = pd.DataFrame({"metric": ["Goles", "xA"], "percentile": [95, 40]})
     text = conclusion(shots, pct)
     assert "por encima" in text and "élite en goles" in text
+
+
+def test_conclusion_few_shots():
+    shots = pd.DataFrame({"is_goal": [False], "xg": [0.1], "shot_type": ["Open Play"]})
+    pct = pd.DataFrame({"metric": ["Robos"], "percentile": [80]})
+    assert conclusion(shots, pct).startswith("Apenas remata (1 tiros)")

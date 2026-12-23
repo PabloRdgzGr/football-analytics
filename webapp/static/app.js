@@ -1,0 +1,466 @@
+/* Football Analytics · interfaz web (vanilla JS + D3) */
+
+const GROUP_COLORS = { "Ataque": "#86AE27", "Creación": "#9C78F5", "Defensa": "#1F8CC9" };
+const C = { bg: "#0F1420", panel: "#161D2E", line: "#2A3349", text: "#E8ECF4", muted: "#8C96AB", accent: "#C8F04A" };
+const OUTCOME = { "Goal": "Gol", "Saved": "Parada", "Off T": "Fuera", "Blocked": "Bloqueado", "Post": "Al poste",
+  "Wayward": "Desviado", "Saved Off Target": "Parada (fuera)", "Saved to Post": "Parada al poste" };
+const BODY = { "Right Foot": "Pie derecho", "Left Foot": "Pie izquierdo", "Head": "Cabeza", "Other": "Otra parte" };
+const ASSIST = { none: "Sin asistencia", pass: "Pase", cross: "Centro", through_ball: "Pase filtrado",
+  cutback: "Pase atrás", set_piece: "Balón parado" };
+
+d3.timeFormatDefaultLocale({
+  dateTime: "%A, %e de %B de %Y, %X", date: "%d/%m/%Y", time: "%H:%M:%S", periods: ["AM", "PM"],
+  days: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"],
+  shortDays: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
+  months: ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
+  shortMonths: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
+});
+
+const state = { meta: null, player: null, shots: [], xgSource: "xg_model" };
+
+// ---------- utilidades ----------
+const $ = (sel) => document.querySelector(sel);
+const fmt = (v, d = 1) => (v == null ? "–" : Number(v).toFixed(d).replace(".", ","));
+const api = async (path, opts) => {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+  return r.json();
+};
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const tip = $("#tooltip");
+function showTip(html, ev) {
+  tip.innerHTML = html;
+  tip.hidden = false;
+  const pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.clientX + pad, y = ev.clientY + pad;
+  if (x + w > innerWidth) x = ev.clientX - w - pad;
+  if (y + h > innerHeight) y = ev.clientY - h - pad;
+  tip.style.left = `${x}px`;
+  tip.style.top = `${y}px`;
+}
+const hideTip = () => { tip.hidden = true; };
+
+// ---------- pestañas ----------
+function setView(view) {
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
+  document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${view}`; });
+  if (view === "ranking") loadRanking();
+  if (view === "xg") initSimulator();
+}
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => setView(t.dataset.view)));
+
+// ---------- buscador con autocompletado ----------
+const input = $("#search"), list = $("#suggestions"), leagueFilter = $("#league-filter");
+let activeIdx = -1, results = [];
+
+const runSearch = debounce(async () => {
+  const q = input.value.trim();
+  if (!q) { list.hidden = true; return; }
+  results = await api(`/api/jugadores?q=${encodeURIComponent(q)}&liga=${encodeURIComponent(leagueFilter.value)}&limit=10`);
+  activeIdx = -1;
+  list.innerHTML = results.length
+    ? results.map((p, i) => `<li data-i="${i}"><span class="who">${escapeHtml(p.player)}</span>
+        <span class="where">${escapeHtml(p.team)} · ${escapeHtml(p.competition.replace(" 15/16", ""))}</span></li>`).join("")
+    : `<li class="where">Sin resultados (solo jugadores con ≥900 min)</li>`;
+  list.hidden = false;
+}, 140);
+
+input.addEventListener("input", runSearch);
+leagueFilter.addEventListener("change", runSearch);
+input.addEventListener("keydown", (e) => {
+  const items = [...list.querySelectorAll("li[data-i]")];
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    activeIdx = (activeIdx + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items.forEach((li, i) => li.classList.toggle("active", i === activeIdx));
+  } else if (e.key === "Enter" && results.length) {
+    pick(results[Math.max(activeIdx, 0)].player_id);
+  } else if (e.key === "Escape") { list.hidden = true; }
+});
+list.addEventListener("mousedown", (e) => {
+  const li = e.target.closest("li[data-i]");
+  if (li) pick(results[+li.dataset.i].player_id);
+});
+input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
+
+function pick(id) {
+  list.hidden = true;
+  input.value = "";
+  input.blur();
+  setView("player");
+  location.hash = `#/jugador/${id}`;
+}
+
+// ---------- ficha de jugador ----------
+async function loadPlayer(id) {
+  const [p, shots, similar] = await Promise.all([
+    api(`/api/jugadores/${id}`), api(`/api/jugadores/${id}/tiros`), api(`/api/jugadores/${id}/similares?n=8`),
+  ]);
+  state.player = p;
+  state.shots = shots;
+  document.title = `${p.player} · Football Analytics`;
+  $("#p-name").textContent = p.player;
+  $("#p-meta").textContent = `${p.team} · ${p.competition} · ${p.position} · ${p.minutes.toLocaleString("es-ES")} min en ${p.matches} partidos`;
+  $("#radar-sub").textContent = `vs. ${p.pool_size} ${p.position_group.toLowerCase()} de la ${p.competition} · mínimo ${p.min_minutes} min · valores por 90`;
+  const k = p.kpis;
+  const kpis = [
+    [k.goals, "Goles sin penalti" + (k.penalty_goals ? ` (+${k.penalty_goals} pen.)` : "")],
+    [fmt(k.xg_model), "xG propio"],
+    [k.shots, "Tiros"],
+    [fmt(k.xa), "xA"],
+    [k.key_passes, "Pases clave"],
+  ];
+  $("#p-kpis").innerHTML = kpis.map(([v, l]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join("");
+  $("#p-conclusion").textContent = p.conclusion;
+  drawRadar(p.percentiles);
+  drawShotMap();
+  drawCumulative();
+  drawSimilar(similar);
+}
+
+function drawRadar(pcts) {
+  const W = 620, H = 600, cx = W / 2, cy = H / 2 + 6, r0 = 46, R = 210;
+  const n = pcts.length, step = (2 * Math.PI) / n;
+  const rad = (p) => r0 + (R - r0) * (p / 100);
+  const root = d3.select("#radar").html("").append("svg").attr("viewBox", `0 0 ${W} ${H}`)
+    .attr("role", "img").attr("aria-label", "Radar de percentiles");
+  const g = root.append("g").attr("transform", `translate(${cx},${cy})`);
+
+  // anillos de referencia
+  [25, 50, 75, 100].forEach((p) => g.append("circle").attr("r", rad(p)).attr("fill", "none")
+    .attr("stroke", C.line).attr("stroke-width", p === 100 ? 1.2 : 0.8).attr("stroke-dasharray", p === 100 ? null : "3 4"));
+
+  const arc = d3.arc().padAngle(0.012).cornerRadius(3);
+  const slices = g.selectAll("g.slice").data(pcts).join("g").attr("class", "slice");
+  slices.append("path") // fondo (percentil 100)
+    .attr("d", (d, i) => arc({ innerRadius: r0, outerRadius: R, startAngle: i * step, endAngle: (i + 1) * step }))
+    .attr("fill", (d) => GROUP_COLORS[d.group]).attr("opacity", 0.1);
+  slices.append("path") // valor
+    .attr("fill", (d) => GROUP_COLORS[d.group])
+    .attr("d", (d, i) => arc({ innerRadius: r0, outerRadius: r0, startAngle: i * step, endAngle: (i + 1) * step }))
+    .transition().duration(700).delay((d, i) => i * 35)
+    .attrTween("d", (d, i) => {
+      const interp = d3.interpolate(r0, rad(d.percentile));
+      return (t) => arc({ innerRadius: r0, outerRadius: interp(t), startAngle: i * step, endAngle: (i + 1) * step });
+    });
+
+  // etiquetas de métrica
+  slices.append("text")
+    .attr("x", (d, i) => Math.sin((i + 0.5) * step) * (R + 30))
+    .attr("y", (d, i) => -Math.cos((i + 0.5) * step) * (R + 30))
+    .attr("text-anchor", (d, i) => { const s = Math.sin((i + 0.5) * step); return Math.abs(s) < 0.2 ? "middle" : s > 0 ? "start" : "end"; })
+    .attr("dominant-baseline", "middle").attr("fill", C.muted).attr("font-size", 14).text((d) => d.metric);
+
+  // valor del percentil
+  const badge = slices.append("g").attr("transform", (d, i) => {
+    const r = Math.max(rad(d.percentile), r0 + 22) - 4;
+    return `translate(${Math.sin((i + 0.5) * step) * r},${-Math.cos((i + 0.5) * step) * r})`;
+  });
+  badge.append("rect").attr("x", -16).attr("y", -11).attr("width", 32).attr("height", 22).attr("rx", 6).attr("fill", C.text);
+  badge.append("text").attr("text-anchor", "middle").attr("dominant-baseline", "central")
+    .attr("fill", C.bg).attr("font-size", 13).attr("font-weight", 700).text((d) => d.percentile);
+
+  // zonas de hover más grandes que la marca
+  slices.append("path")
+    .attr("d", (d, i) => arc({ innerRadius: r0, outerRadius: R + 50, startAngle: i * step, endAngle: (i + 1) * step }))
+    .attr("fill", "transparent")
+    .on("mousemove", (ev, d) => showTip(
+      `<b>${d.metric}</b><br>${fmt(d.value, 2)} por 90<br><span class="t-muted">Percentil ${d.percentile} · ${d.group}</span>`, ev))
+    .on("mouseleave", hideTip);
+
+  g.append("circle").attr("r", r0 - 4).attr("fill", C.panel);
+
+  $("#radar-legend").innerHTML = Object.entries(GROUP_COLORS)
+    .map(([gname, c]) => `<span><i style="background:${c}"></i>${gname}</span>`).join("");
+}
+
+// campo vertical (media parte) con coordenadas StatsBomb
+function drawPitch(container, { xMin = 60, k = 8, pad = 14 } = {}) {
+  const top = pad + 3 * k;   // hueco para dibujar la portería
+  const W = 80 * k + pad * 2, H = (120 - xMin) * k + pad + top;
+  const svg = d3.select(container).html("").append("svg").attr("viewBox", `0 0 ${W} ${H}`);
+  const px = (x, y) => [pad + y * k, top + (120 - x) * k];
+  const g = svg.append("g").attr("fill", "none").attr("stroke", C.line).attr("stroke-width", 1.5);
+  const rect = (x0, x1, y0, y1) => {
+    const [a, b] = px(x1, y0), [c, d] = px(x0, y1);
+    g.append("rect").attr("x", a).attr("y", b).attr("width", c - a).attr("height", d - b);
+  };
+  rect(xMin, 120, 0, 80);
+  rect(102, 120, 18, 62);
+  rect(114, 120, 30, 50);
+  const [gx0, gy] = px(120, 36), [gx1] = px(120, 44);
+  g.append("rect").attr("x", gx0).attr("y", gy - 2.2 * k).attr("width", gx1 - gx0).attr("height", 2.2 * k);
+  const [sx, sy] = px(108, 40);
+  g.append("circle").attr("cx", sx).attr("cy", sy).attr("r", 2.5).attr("fill", C.line);
+  const arcD = d3.arc()({ innerRadius: 10 * k, outerRadius: 10 * k, startAngle: Math.PI - 0.927, endAngle: Math.PI + 0.927 });
+  g.append("path").attr("d", arcD).attr("transform", `translate(${sx},${sy})`);
+  if (xMin <= 60) {
+    const [cx, cy] = px(60, 40);
+    g.append("path").attr("d", d3.arc()({ innerRadius: 10 * k, outerRadius: 10 * k, startAngle: -Math.PI / 2, endAngle: Math.PI / 2 }))
+      .attr("transform", `translate(${cx},${cy})`);
+  }
+  const inv = (sx, sy) => [120 - (sy - top) / k, (sx - pad) / k];  // pantalla → StatsBomb
+  return { svg, px, k, inv };
+}
+
+function drawShotMap() {
+  const X_MIN = 84;
+  const { svg, px } = drawPitch("#shotmap", { xMin: X_MIN, k: 9 });
+  const src = state.xgSource;
+  const r = (xg) => 3 + Math.sqrt(xg) * 26;
+  const shots = [...state.shots].sort((a, b) => a.is_goal - b.is_goal);
+  svg.append("g").selectAll("circle").data(shots).join("circle")
+    .attr("cx", (d) => px(Math.max(d.x, X_MIN + 0.8), d.y)[0])
+    .attr("cy", (d) => px(Math.max(d.x, X_MIN + 0.8), d.y)[1])
+    .attr("r", 0)
+    .attr("fill", (d) => (d.is_goal ? C.accent : "transparent"))
+    .attr("fill-opacity", (d) => (d.is_goal ? 0.95 : 0))
+    .attr("stroke", (d) => (d.is_goal ? C.bg : C.muted))
+    .attr("stroke-width", (d) => (d.is_goal ? 2 : 1.4))
+    .style("cursor", "pointer")
+    .on("mousemove", function (ev, d) {
+      d3.select(this).attr("stroke", C.text).attr("stroke-width", 2.5);
+      showTip(`<b>${OUTCOME[d.outcome] || d.outcome}</b> · min ${d.minute}<br>
+        vs ${escapeHtml(d.opponent)} <span class="t-muted">(${d.date})</span><br>
+        xG propio <b>${fmt(d.xg_model, 2)}</b> · StatsBomb <b>${fmt(d.xg, 2)}</b><br>
+        <span class="t-muted">${BODY[d.body_part] || d.body_part} · ${ASSIST[d.assist_type]} · ${d.defenders_in_cone} defensores tapando</span>`, ev);
+    })
+    .on("mouseleave", function (ev, d) {
+      d3.select(this).attr("stroke", d.is_goal ? C.bg : C.muted).attr("stroke-width", d.is_goal ? 2 : 1.4);
+      hideTip();
+    })
+    .transition().duration(500).delay((d, i) => i * 3)
+    .attr("r", (d) => r(d[src]));
+  svg.append("text").attr("x", 20).attr("y", px(X_MIN, 0)[1] - 8).attr("fill", C.muted).attr("font-size", 12)
+    .text(`${shots.length} tiros · ${shots.filter((s) => s.is_goal).length} goles`);
+}
+
+function drawCumulative() {
+  // un punto por partido en el que tiró: goles y xG (propio) acumulados
+  const byDate = d3.rollups(state.shots, (v) => ({ goals: d3.sum(v, (d) => d.is_goal), xg: d3.sum(v, (d) => d.xg_model) }), (d) => d.date)
+    .sort((a, b) => d3.ascending(a[0], b[0]));
+  let g = 0, x = 0;
+  const pts = byDate.map(([date, v]) => ({ date: new Date(date), goals: (g += v.goals), xg: (x += v.xg) }));
+  const root = d3.select("#cumulative").html("");
+  if (pts.length < 2) { root.append("p").attr("class", "muted").text("No hay suficientes tiros."); return; }
+
+  const W = 620, H = 210, m = { t: 10, r: 70, b: 26, l: 34 };
+  const svg = root.append("svg").attr("viewBox", `0 0 ${W} ${H}`);
+  const xs = d3.scaleTime().domain(d3.extent(pts, (d) => d.date)).range([m.l, W - m.r]);
+  const ys = d3.scaleLinear().domain([0, d3.max(pts, (d) => Math.max(d.goals, d.xg)) * 1.08]).nice().range([H - m.b, m.t]);
+  svg.append("g").attr("transform", `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(xs).ticks(6).tickFormat(d3.timeFormat("%b")).tickSizeOuter(0))
+    .call((a) => a.selectAll("text").attr("fill", C.muted).attr("font-size", 11)).call((a) => a.selectAll("line,path").attr("stroke", C.line));
+  svg.append("g").attr("transform", `translate(${m.l},0)`)
+    .call(d3.axisLeft(ys).ticks(4).tickSize(-(W - m.l - m.r)))
+    .call((a) => a.select(".domain").remove()).call((a) => a.selectAll("line").attr("stroke", C.line).attr("stroke-dasharray", "2 4"))
+    .call((a) => a.selectAll("text").attr("fill", C.muted).attr("font-size", 11));
+
+  const series = [
+    { key: "goals", label: "Goles", color: C.accent },
+    { key: "xg", label: "xG", color: "#9C78F5" },
+  ];
+  const line = (k) => d3.line().curve(d3.curveStepAfter).x((d) => xs(d.date)).y((d) => ys(d[k]));
+  series.forEach((s) => {
+    svg.append("path").datum(pts).attr("fill", "none").attr("stroke", s.color).attr("stroke-width", 2).attr("d", line(s.key));
+    const last = pts[pts.length - 1];
+    svg.append("text").attr("x", W - m.r + 8).attr("y", ys(last[s.key])).attr("dominant-baseline", "middle")
+      .attr("fill", C.text).attr("font-size", 12).text(`${s.label} ${fmt(last[s.key], s.key === "xg" ? 1 : 0)}`);
+    svg.append("circle").attr("cx", W - m.r).attr("cy", ys(last[s.key])).attr("r", 4).attr("fill", s.color);
+  });
+  // separar etiquetas si se solapan
+  const labels = svg.selectAll("text").filter(function () { return +this.getAttribute("x") === W - m.r + 8; }).nodes();
+  if (labels.length === 2 && Math.abs(+labels[0].getAttribute("y") - +labels[1].getAttribute("y")) < 14) {
+    const [a, b] = labels, ya = +a.getAttribute("y"), yb = +b.getAttribute("y"), mid = (ya + yb) / 2;
+    a.setAttribute("y", ya <= yb ? mid - 8 : mid + 8);
+    b.setAttribute("y", ya <= yb ? mid + 8 : mid - 8);
+  }
+
+  // cruceta + tooltip
+  const cross = svg.append("line").attr("y1", m.t).attr("y2", H - m.b).attr("stroke", C.muted).attr("stroke-dasharray", "3 3").attr("opacity", 0);
+  svg.append("rect").attr("x", m.l).attr("y", m.t).attr("width", W - m.l - m.r).attr("height", H - m.t - m.b).attr("fill", "transparent")
+    .on("mousemove", (ev) => {
+      const [mx] = d3.pointer(ev);
+      const i = d3.bisector((d) => d.date).center(pts, xs.invert(mx));
+      const d = pts[i];
+      cross.attr("x1", xs(d.date)).attr("x2", xs(d.date)).attr("opacity", 1);
+      showTip(`<b>${d3.timeFormat("%d/%m/%Y")(d.date)}</b><br>Goles acumulados <b>${d.goals}</b><br>xG acumulado <b>${fmt(d.xg, 1)}</b><br>
+        <span class="t-muted">Diferencia ${d.goals - d.xg >= 0 ? "+" : ""}${fmt(d.goals - d.xg, 1)}</span>`, ev);
+    })
+    .on("mouseleave", () => { cross.attr("opacity", 0); hideTip(); });
+}
+
+document.querySelectorAll("#xg-source button").forEach((b) => b.addEventListener("click", () => {
+  state.xgSource = b.dataset.src;
+  function drawCumulative() {
+  // un punto por partido en el que tiró: goles y xG (propio) acumulados
+  const byDate = d3.rollups(state.shots, (v) => ({ goals: d3.sum(v, (d) => d.is_goal), xg: d3.sum(v, (d) => d.xg_model) }), (d) => d.date)
+    .sort((a, b) => d3.ascending(a[0], b[0]));
+  let g = 0, x = 0;
+  const pts = byDate.map(([date, v]) => ({ date: new Date(date), goals: (g += v.goals), xg: (x += v.xg) }));
+  const root = d3.select("#cumulative").html("");
+  if (pts.length < 2) { root.append("p").attr("class", "muted").text("No hay suficientes tiros."); return; }
+
+  const W = 620, H = 210, m = { t: 10, r: 70, b: 26, l: 34 };
+  const svg = root.append("svg").attr("viewBox", `0 0 ${W} ${H}`);
+  const xs = d3.scaleTime().domain(d3.extent(pts, (d) => d.date)).range([m.l, W - m.r]);
+  const ys = d3.scaleLinear().domain([0, d3.max(pts, (d) => Math.max(d.goals, d.xg)) * 1.08]).nice().range([H - m.b, m.t]);
+  svg.append("g").attr("transform", `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(xs).ticks(6).tickFormat(d3.timeFormat("%b")).tickSizeOuter(0))
+    .call((a) => a.selectAll("text").attr("fill", C.muted).attr("font-size", 11)).call((a) => a.selectAll("line,path").attr("stroke", C.line));
+  svg.append("g").attr("transform", `translate(${m.l},0)`)
+    .call(d3.axisLeft(ys).ticks(4).tickSize(-(W - m.l - m.r)))
+    .call((a) => a.select(".domain").remove()).call((a) => a.selectAll("line").attr("stroke", C.line).attr("stroke-dasharray", "2 4"))
+    .call((a) => a.selectAll("text").attr("fill", C.muted).attr("font-size", 11));
+
+  const series = [
+    { key: "goals", label: "Goles", color: C.accent },
+    { key: "xg", label: "xG", color: "#9C78F5" },
+  ];
+  const line = (k) => d3.line().curve(d3.curveStepAfter).x((d) => xs(d.date)).y((d) => ys(d[k]));
+  series.forEach((s) => {
+    svg.append("path").datum(pts).attr("fill", "none").attr("stroke", s.color).attr("stroke-width", 2).attr("d", line(s.key));
+    const last = pts[pts.length - 1];
+    svg.append("text").attr("x", W - m.r + 8).attr("y", ys(last[s.key])).attr("dominant-baseline", "middle")
+      .attr("fill", C.text).attr("font-size", 12).text(`${s.label} ${fmt(last[s.key], s.key === "xg" ? 1 : 0)}`);
+    svg.append("circle").attr("cx", W - m.r).attr("cy", ys(last[s.key])).attr("r", 4).attr("fill", s.color);
+  });
+  // separar etiquetas si se solapan
+  const labels = svg.selectAll("text").filter(function () { return +this.getAttribute("x") === W - m.r + 8; }).nodes();
+  if (labels.length === 2 && Math.abs(+labels[0].getAttribute("y") - +labels[1].getAttribute("y")) < 14) {
+    const [a, b] = labels, ya = +a.getAttribute("y"), yb = +b.getAttribute("y"), mid = (ya + yb) / 2;
+    a.setAttribute("y", ya <= yb ? mid - 8 : mid + 8);
+    b.setAttribute("y", ya <= yb ? mid + 8 : mid - 8);
+  }
+
+  // cruceta + tooltip
+  const cross = svg.append("line").attr("y1", m.t).attr("y2", H - m.b).attr("stroke", C.muted).attr("stroke-dasharray", "3 3").attr("opacity", 0);
+  svg.append("rect").attr("x", m.l).attr("y", m.t).attr("width", W - m.l - m.r).attr("height", H - m.t - m.b).attr("fill", "transparent")
+    .on("mousemove", (ev) => {
+      const [mx] = d3.pointer(ev);
+      const i = d3.bisector((d) => d.date).center(pts, xs.invert(mx));
+      const d = pts[i];
+      cross.attr("x1", xs(d.date)).attr("x2", xs(d.date)).attr("opacity", 1);
+      showTip(`<b>${d3.timeFormat("%d/%m/%Y")(d.date)}</b><br>Goles acumulados <b>${d.goals}</b><br>xG acumulado <b>${fmt(d.xg, 1)}</b><br>
+        <span class="t-muted">Diferencia ${d.goals - d.xg >= 0 ? "+" : ""}${fmt(d.goals - d.xg, 1)}</span>`, ev);
+    })
+    .on("mouseleave", () => { cross.attr("opacity", 0); hideTip(); });
+}
+
+document.querySelectorAll("#xg-source button").forEach((x) => x.classList.toggle("active", x === b));
+  d3.select("#shotmap").selectAll("circle").filter((d) => d && d.x !== undefined)
+    .transition().duration(400).attr("r", (d) => 3 + Math.sqrt(d[state.xgSource]) * 26);
+}));
+
+function drawSimilar(items) {
+  $("#similar").innerHTML = items.map((s) => `
+    <div class="sim" data-id="${s.player_id}">
+      <span class="score">${fmt(s.similarity, 0)}%</span>
+      <div class="who">${escapeHtml(s.player)}</div>
+      <div class="where">${escapeHtml(s.team)} · ${escapeHtml(s.competition.replace(" 15/16", ""))}</div>
+      <div class="bar"><div style="width:${Math.max(s.similarity, 0)}%"></div></div>
+    </div>`).join("");
+  document.querySelectorAll(".sim").forEach((el) => el.addEventListener("click", () => {
+    location.hash = `#/jugador/${el.dataset.id}`;
+    scrollTo({ top: 0, behavior: "smooth" });
+  }));
+}
+
+// ---------- ranking ----------
+async function loadRanking() {
+  const metric = $("#rk-metric").value, group = $("#rk-group").value, league = $("#rk-league").value;
+  const rows = await api(`/api/ranking?metrica=${metric}&grupo=${encodeURIComponent(group)}&liga=${encodeURIComponent(league)}&limit=25`);
+  const color = GROUP_COLORS[state.meta.metrics.find((m) => m.key === metric).group];
+  $("#rk-body").innerHTML = rows.map((r, i) => `
+    <tr data-id="${r.player_id}">
+      <td class="muted">${i + 1}</td><td><b>${escapeHtml(r.player)}</b></td><td>${escapeHtml(r.team)}</td>
+      <td class="muted">${escapeHtml(r.competition.replace(" 15/16", ""))}</td><td class="muted">${escapeHtml(r.position)}</td>
+      <td class="num">${Math.round(r.minutes).toLocaleString("es-ES")}</td><td class="num"><b>${fmt(r.value, 2)}</b></td>
+      <td><div class="pct"><div class="track"><div style="width:${r.percentile}%;background:${color}"></div></div>${r.percentile}</div></td>
+    </tr>`).join("");
+  document.querySelectorAll("#rk-body tr").forEach((tr) => tr.addEventListener("click", () => pick(tr.dataset.id)));
+}
+["#rk-metric", "#rk-group", "#rk-league"].forEach((s) => $(s).addEventListener("change", loadRanking));
+
+// ---------- simulador de xG ----------
+const sim = { x: 108, y: 40, ready: false };
+
+function initSimulator() {
+  if (sim.ready) return;
+  sim.ready = true;
+  const { svg, px, inv } = drawPitch("#xg-pitch", { xMin: 84, k: 9 });
+  sim.svg = svg; sim.px = px;
+  sim.layer = svg.append("g");
+  svg.on("click", (ev) => {
+    const [x, y] = inv(...d3.pointer(ev));
+    if (x < 84 || x > 120 || y < 0 || y > 80) return;
+    sim.x = Math.round(x * 2) / 2; sim.y = Math.round(y * 2) / 2;
+    updateSimulator();
+  });
+  updateSimulator();
+}
+
+function formParams() {
+  const f = new FormData($("#xg-form"));
+  return {
+    x: sim.x, y: sim.y,
+    defenders_in_cone: +f.get("defenders_in_cone"), defenders_close: +f.get("defenders_close"),
+    gk_dist_to_goal: +f.get("gk_dist_to_goal"), assist_type: f.get("assist_type"),
+    is_header: f.has("is_header"), first_time: f.has("first_time"), one_on_one: f.has("one_on_one"),
+  };
+}
+
+function drawSimShot(p) {
+  const { px, layer } = sim;
+  layer.html("");
+  const s = px(p.x, p.y), l = px(120, 36), r = px(120, 44);
+  layer.append("path").attr("d", `M${s}L${l}L${r}Z`).attr("fill", C.accent).attr("opacity", 0.12);
+  // defensores dibujados dentro del cono (ilustrativo)
+  for (let i = 0; i < p.defenders_in_cone; i++) {
+    const t = 0.3 + 0.5 * (i / Math.max(p.defenders_in_cone, 1));
+    const off = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 1.2;
+    const [dx, dy] = px(p.x + (120 - p.x) * t, p.y + (40 - p.y) * t + off);
+    layer.append("circle").attr("cx", dx).attr("cy", dy).attr("r", 7).attr("fill", "#1F8CC9").attr("stroke", C.bg).attr("stroke-width", 2);
+  }
+  const [gx, gy] = px(120 - Math.max(p.gk_dist_to_goal, 0.6), 40 + (p.y - 40) * (p.gk_dist_to_goal / Math.max(120 - p.x, 1)) * 0.6);
+  layer.append("circle").attr("cx", gx).attr("cy", gy).attr("r", 8).attr("fill", "#F59E0B").attr("stroke", C.bg).attr("stroke-width", 2);
+  layer.append("circle").attr("cx", s[0]).attr("cy", s[1]).attr("r", 9).attr("fill", C.text).attr("stroke", C.bg).attr("stroke-width", 2);
+}
+
+const updateSimulator = debounce(async () => {
+  const p = formParams();
+  $("#o-cone").textContent = p.defenders_in_cone;
+  $("#o-close").textContent = p.defenders_close;
+  $("#o-gk").textContent = fmt(p.gk_dist_to_goal, 1);
+  drawSimShot(p);
+  const res = await api("/api/xg", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
+  $("#xg-value").textContent = fmt(res.xg, 2);
+  $("#xg-bar-fill").style.width = `${Math.min(res.xg * 100, 100)}%`;
+  $("#xg-geo").textContent = `Distancia ${fmt(res.distance)} yardas · ángulo de tiro ${fmt(res.angle_deg, 0)}° · marcaría ${fmt(res.xg * 100, 0)} de cada 100`;
+}, 90);
+$("#xg-form").addEventListener("input", updateSimulator);
+
+// ---------- arranque ----------
+async function route() {
+  const m = location.hash.match(/#\/jugador\/(\d+)/);
+  if (m) { setView("player"); await loadPlayer(+m[1]); }
+}
+window.addEventListener("hashchange", route);
+
+(async function init() {
+  state.meta = await api("/api/meta");
+  for (const lg of state.meta.leagues) {
+    leagueFilter.add(new Option(lg, lg));
+    $("#rk-league").add(new Option(lg, lg));
+  }
+  state.meta.groups.forEach((g) => $("#rk-group").add(new Option(g, g)));
+  state.meta.metrics.forEach((m) => $("#rk-metric").add(new Option(`${m.label} (${m.group})`, m.key)));
+  if (!location.hash) {
+    const [first] = await api("/api/jugadores?q=vardy&limit=1");
+    location.hash = `#/jugador/${first.player_id}`;
+  } else {
+    route();
+  }
+})();

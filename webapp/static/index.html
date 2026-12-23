@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Football Analytics</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚽</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/vendor/d3.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">⚽</span>
+      <div>
+        <div class="brand-name">Football <span>Analytics</span></div>
+        <div class="brand-sub">StatsBomb · 4 ligas 15/16 · 1.517 partidos</div>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="player">Jugadores</button>
+      <button class="tab" data-view="ranking">Ranking</button>
+      <button class="tab" data-view="xg">Simulador xG</button>
+    </nav>
+    <div class="search">
+      <input id="search" type="search" placeholder="Busca un jugador o equipo…" autocomplete="off">
+      <select id="league-filter" aria-label="Liga"><option value="">Todas las ligas</option></select>
+      <ul id="suggestions" class="suggestions" hidden></ul>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ FICHA DE JUGADOR ============ -->
+    <section id="view-player" class="view">
+      <div class="player-head">
+        <div>
+          <h1 id="p-name">—</h1>
+          <p id="p-meta" class="muted"></p>
+        </div>
+        <div class="kpis" id="p-kpis"></div>
+      </div>
+
+      <div class="grid">
+        <article class="card">
+          <header class="card-head">
+            <h2>Percentiles</h2>
+            <p class="muted" id="radar-sub"></p>
+          </header>
+          <div id="radar" class="chart"></div>
+          <div class="legend" id="radar-legend"></div>
+        </article>
+
+        <article class="card">
+          <header class="card-head row">
+            <div>
+              <h2>Mapa de tiros</h2>
+              <p class="muted">Tamaño = xG · relleno = gol · sin penaltis</p>
+            </div>
+            <div class="toggle" id="xg-source">
+              <button class="active" data-src="xg_model">xG propio</button>
+              <button data-src="xg">xG StatsBomb</button>
+            </div>
+          </header>
+          <div id="shotmap" class="chart"></div>
+          <div class="conclusion">
+            <span class="eyebrow">Conclusión</span>
+            <p id="p-conclusion"></p>
+          </div>
+          <div class="cumulative">
+            <h3>Goles vs. xG a lo largo de la temporada</h3>
+            <div id="cumulative" class="chart"></div>
+          </div>
+        </article>
+      </div>
+
+      <article class="card">
+        <header class="card-head">
+          <h2>Jugadores similares</h2>
+          <p class="muted">Misma posición, cualquier liga · similitud del coseno sobre el perfil de percentiles</p>
+        </header>
+        <div id="similar" class="similar"></div>
+      </article>
+    </section>
+
+    <!-- ============ RANKING ============ -->
+    <section id="view-ranking" class="view" hidden>
+      <div class="card">
+        <header class="card-head row">
+          <div>
+            <h2>Ranking por 90 minutos</h2>
+            <p class="muted">Mínimo 900 minutos · haz clic en un jugador para abrir su ficha</p>
+          </div>
+          <div class="filters">
+            <select id="rk-metric" aria-label="Métrica"></select>
+            <select id="rk-group" aria-label="Posición"><option value="">Todas las posiciones</option></select>
+            <select id="rk-league" aria-label="Liga"><option value="">Todas las ligas</option></select>
+          </div>
+        </header>
+        <table class="table">
+          <thead><tr><th>#</th><th>Jugador</th><th>Equipo</th><th>Liga</th><th>Posición</th><th class="num">Minutos</th><th class="num">Por 90</th><th>Percentil</th></tr></thead>
+          <tbody id="rk-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============ SIMULADOR xG ============ -->
+    <section id="view-xg" class="view" hidden>
+      <div class="grid">
+        <article class="card">
+          <header class="card-head">
+            <h2>Simulador de xG</h2>
+            <p class="muted">Haz clic en el campo para colocar el tiro</p>
+          </header>
+          <div id="xg-pitch" class="chart clickable"></div>
+        </article>
+        <article class="card">
+          <div class="xg-result">
+            <span class="eyebrow">Probabilidad de gol</span>
+            <div id="xg-value" class="xg-value">—</div>
+            <div class="xg-bar"><div id="xg-bar-fill"></div></div>
+            <p id="xg-geo" class="muted"></p>
+          </div>
+          <form id="xg-form" class="xg-form">
+            <label>Defensores entre balón y portería <output id="o-cone">1</output>
+              <input type="range" name="defenders_in_cone" min="0" max="6" value="1"></label>
+            <label>Defensores pegados (&lt; 3 yardas) <output id="o-close">0</output>
+              <input type="range" name="defenders_close" min="0" max="4" value="0"></label>
+            <label>Portero adelantado (yardas) <output id="o-gk">1.5</output>
+              <input type="range" name="gk_dist_to_goal" min="0" max="12" step="0.5" value="1.5"></label>
+            <label>Asistencia
+              <select name="assist_type">
+                <option value="pass">Pase</option>
+                <option value="through_ball">Pase filtrado</option>
+                <option value="cross">Centro</option>
+                <option value="cutback">Pase atrás (cutback)</option>
+                <option value="set_piece">Balón parado</option>
+                <option value="none">Sin asistencia</option>
+              </select></label>
+            <div class="checks">
+              <label class="check"><input type="checkbox" name="is_header"> De cabeza</label>
+              <label class="check"><input type="checkbox" name="first_time"> Al primer toque</label>
+              <label class="check"><input type="checkbox" name="one_on_one"> Mano a mano</label>
+            </div>
+          </form>
+          <p class="muted small">Modelo XGBoost entrenado con 37.488 tiros (log loss 0,250, igual que el xG de StatsBomb). Detalle en el README del proyecto.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <footer class="foot muted">Datos: StatsBomb Open Data · <a href="/docs" target="_blank">API</a></footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

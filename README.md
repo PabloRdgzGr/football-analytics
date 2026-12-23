@@ -4,6 +4,27 @@ Pipeline de análisis de fútbol en Python que procesa **más de 1.500 partidos*
 
 Incluye un **modelo de xG propio** entrenado con 37.488 tiros y la posición de defensores y portero en cada disparo, que **iguala al xG oficial de StatsBomb** en datos de test.
 
+![Web: ficha de jugador](docs/img/web-ficha.png)
+
+## 🚀 La web en 30 segundos
+
+```bash
+pip install -r requirements.txt
+python run.py          # o F5 en VS Code → "Lanzar la web"
+```
+
+Se abre sola en el navegador (`http://127.0.0.1:8000`):
+
+- **Jugadores:** buscador con autocompletado, radar de percentiles interactivo, mapa de tiros (xG propio o de StatsBomb en cada tiro), goles vs. xG acumulados durante la temporada, conclusión automática y jugadores similares de cualquier liga.
+- **Ranking:** los mejores por 90 minutos en cualquier métrica, filtrando por liga y posición.
+- **Simulador de xG:** colocas un tiro en el campo, ajustas defensores, portero y tipo de asistencia, y el modelo calcula al momento la probabilidad de gol.
+
+La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs`.
+
+![Simulador de xG](docs/img/web-simulador.png)
+
+### Informe estático (PNG)
+
 ![Informe de ejemplo: Jamie Vardy](docs/img/ejemplo-vardy.png)
 
 ## Qué hace
@@ -18,6 +39,7 @@ Incluye un **modelo de xG propio** entrenado con 37.488 tiros y la posición de 
 | `insights.py` | Conclusión automática en lenguaje natural |
 | `xg/` | Modelo de xG propio: variables con freeze frames, entrenamiento, evaluación y gráficos |
 | `viz/` | Radar de percentiles, mapa de tiros e informe completo (tema oscuro) |
+| `webapp/` | API REST (FastAPI + Pydantic) y web interactiva (HTML/CSS/JS + D3) |
 
 ### Métricas
 
@@ -121,7 +143,9 @@ football-analytics/
 ├── src/football_analytics/   # librería (pipeline, métricas, viz)
 ├── scripts/                  # CLI: build_dataset, player_report, similar_players, train_xg
 ├── models/                   # modelo de xG entrenado (XGBoost)
-├── tests/                    # tests con eventos sintéticos
+├── webapp/                   # API (FastAPI) + web (static/: HTML, CSS, JS, D3)
+├── run.py                    # lanza la web y abre el navegador
+├── tests/                    # tests del pipeline, del modelo y de la API
 ├── data/                     # raw/ y processed/ (ignorados en git)
 ├── reports/                  # informes generados (ignorados en git)
 └── docs/img/                 # imágenes del README
@@ -131,7 +155,8 @@ football-analytics/
 
 - [x] Fase 1: pipeline de eventos, percentiles, radar, mapa de tiros, similares
 - [x] Fase 2: modelo de xG propio con freeze frames, validado frente al xG de StatsBomb
-- [ ] Fase 3: API (FastAPI + DuckDB) y web interactiva desplegada
+- [x] Fase 3: API REST (FastAPI) y web interactiva
+- [ ] Despliegue público (demo online)
 - [ ] Módulos: Leverkusen invicto 23/24, evolución de Messi 2004–2021, rendimiento vs. valor de mercado
 
 ## Datos y licencia
