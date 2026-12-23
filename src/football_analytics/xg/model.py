@@ -25,19 +25,35 @@ from xgboost import XGBClassifier
 
 NUMERIC = [
     "distance", "angle", "defenders_in_cone", "defenders_within_3y",
-    "nearest_defender_dist", "gk_dist_to_goal", "gk_dist_to_shot", "teammates_in_cone",
+    "nearest_defender_dist", "gk_dist_to_goal", "teammates_in_cone",
 ]
+# Nota: "gk_dist_to_shot" no entra tal cual: es casi distancia − gk_dist_to_goal
+# (redundante) y, sin restricciones, hacía que acercarse a portería bajase un poco
+# el xG en el simulador. Se usa solo como señal de "portero encima del tirador".
 BOOLEAN = [
     "is_header", "first_time", "one_on_one", "open_goal", "follows_dribble",
     "aerial_won", "under_pressure", "gk_in_cone",
 ]
 CATEGORICAL = ["assist_type", "play_pattern", "shot_type", "technique"]
 BASE_FEATURES = ["distance", "angle", "is_header"]
+GK_TYPICAL_DIST = 3.0   # distancia típica del portero a su portería (mediana real ≈ 3 yardas)
+
+# Restricciones monótonas: conocimiento de fútbol que el modelo debe respetar siempre.
+#  -1 = al aumentar la variable el xG nunca sube · +1 = nunca baja · (resto: libre)
+# Sin ellas, los árboles aprenden "escalones" raros donde hay pocos datos (p. ej.
+# acercarse a portería bajaba el xG). El portero se deja libre a propósito: salir
+# puede ayudar (achica) o perjudicar (queda batido), según dónde esté el tiro.
+MONOTONE = {
+    "distance": -1, "angle": +1,
+    "defenders_in_cone": -1, "defenders_within_3y": -1, "nearest_defender_dist": +1,
+    "is_header": -1, "under_pressure": -1, "one_on_one": +1, "open_goal": +1,
+    "gk_closing_down": -1,
+}
 
 FEATURE_LABELS_ES = {
     "distance": "Distancia", "angle": "Ángulo de tiro", "defenders_in_cone": "Defensores en el cono",
     "defenders_within_3y": "Defensores a < 3 yardas", "nearest_defender_dist": "Distancia al defensor más cercano",
-    "gk_dist_to_goal": "Portero: distancia a portería", "gk_dist_to_shot": "Portero: distancia al tirador",
+    "gk_dist_to_goal": "Portero: distancia a portería", "gk_closing_down": "Portero encima del tirador", "gk_missing": "Portero no visible",
     "teammates_in_cone": "Compañeros en el cono", "is_header": "Cabezazo", "first_time": "Al primer toque",
     "one_on_one": "Mano a mano", "open_goal": "Portería vacía", "follows_dribble": "Tras regate",
     "aerial_won": "Duelo aéreo ganado", "under_pressure": "Bajo presión", "gk_in_cone": "Portero en el cono",
@@ -54,6 +70,14 @@ def model_shots(shots: pd.DataFrame) -> pd.DataFrame:
 def design_matrix(shots: pd.DataFrame, columns: list[str] | None = None) -> pd.DataFrame:
     """One-hot de categóricas + numéricas + booleanas. `columns` fija el orden (para predecir)."""
     X = shots[NUMERIC].astype(float).copy()
+    # Portero no visible en el freeze frame (fuera de imagen o portería vacía). Antes
+    # se guardaba como distancia 0 y el modelo lo confundía con "portero bajo palos".
+    has_ff = shots["has_freeze_frame"] if "has_freeze_frame" in shots else True
+    gk_missing = (~pd.Series(has_ff, index=shots.index).astype(bool)) | (shots["gk_dist_to_goal"] <= 0)
+    X["gk_missing"] = gk_missing.astype(float)
+    X.loc[gk_missing, "gk_dist_to_goal"] = GK_TYPICAL_DIST
+    # portero a 3 yardas o menos del tirador: ha salido a achicar
+    X["gk_closing_down"] = ((shots["gk_dist_to_shot"] <= 3) & ~gk_missing).astype(float)
     for b in BOOLEAN:
         X[b] = shots[b].fillna(False).astype(float)
     dummies = pd.get_dummies(shots[CATEGORICAL].fillna("none"), prefix=CATEGORICAL, dtype=float)
@@ -77,6 +101,7 @@ def make_models() -> dict:
         "XGBoost": ("full", XGBClassifier(
             n_estimators=500, learning_rate=0.03, max_depth=4, min_child_weight=10,
             subsample=0.8, colsample_bytree=0.8, reg_lambda=2.0,
+            monotone_constraints=MONOTONE,
             eval_metric="logloss", n_jobs=4, random_state=42,
         )),
     }

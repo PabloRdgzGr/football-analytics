@@ -148,3 +148,9 @@ input[type=range] { accent-color: var(--accent); }
 .split div { display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: var(--bg); background: var(--accent); min-width: 34px; }
 .split-labels { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 4px; }
 .toggle { flex-wrap: wrap; }
+
+#heat-view { display: inline-flex; margin: 0 0 10px; }
+#heat-view[hidden] { display: none !important; }
+
+.note { color: var(--accent); font-size: 13px; }
+input[type=range]:disabled { opacity: .35; }

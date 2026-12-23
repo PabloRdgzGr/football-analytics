@@ -15,7 +15,9 @@ import pandas as pd
 
 from football_analytics.insights import conclusion
 from football_analytics.metrics import position_es
-from football_analytics.metrics import GRID_X, GRID_Y
+from scipy.ndimage import gaussian_filter
+
+from football_analytics.metrics import CELL, GRID_X, GRID_Y
 from football_analytics.percentiles import METRICS, TEMPLATES, add_percentiles, player_percentiles
 from football_analytics.similarity import similar_players
 from football_analytics.xg.model import design_matrix, load_xgboost, predict_xg
@@ -162,15 +164,32 @@ class DataService:
             {"value": round(float(row["pass_pct"]), 1), "label": "% de pase"},
         ]
 
+    # Zonas de "juego de posición": 6 alturas x 5 carriles (bandas, carriles interiores, centro)
+    ZONE_X = [0, 18, 40, 60, 80, 102, 120]
+    ZONE_Y = [0, 18, 30, 50, 62, 80]
+    SMOOTH_YARDS = 4.0   # radio (sigma) del suavizado gaussiano, en yardas
+
     def heatmap(self, player_id: int, kind: str) -> dict:
-        """Rejilla de 24 x 16 celdas (5 yardas) con el nº de acciones en cada una."""
+        """Densidad suavizada (rejilla de 2 yardas + filtro gaussiano) y reparto por zonas."""
         g = self.grids[(self.grids["player_id"] == player_id) & (self.grids["kind"] == kind)]
-        grid = np.zeros((GRID_Y, GRID_X), dtype=int)
+        grid = np.zeros((GRID_Y, GRID_X), dtype=float)
         grid[g["gy"].to_numpy(), g["gx"].to_numpy()] = g["n"].to_numpy()
-        thirds = [int(grid[:, :8].sum()), int(grid[:, 8:16].sum()), int(grid[:, 16:].sum())]
-        lanes = [int(grid[:6].sum()), int(grid[6:10].sum()), int(grid[10:].sum())]
-        return {"kind": kind, "cell": 5, "nx": GRID_X, "ny": GRID_Y, "total": int(grid.sum()),
-                "grid": grid.tolist(), "thirds": thirds, "lanes": lanes}
+        total = float(grid.sum())
+        # mode="constant": fuera del campo no hay acciones (no se "reflejan" en las bandas)
+        density = gaussian_filter(grid, sigma=self.SMOOTH_YARDS / CELL, mode="constant")
+        density = density / density.max() if density.max() > 0 else density
+
+        c = lambda yards: yards // CELL  # noqa: E731  (yardas -> índice de celda)
+        zones = []
+        for x0, x1 in zip(self.ZONE_X[:-1], self.ZONE_X[1:]):
+            for y0, y1 in zip(self.ZONE_Y[:-1], self.ZONE_Y[1:]):
+                n = float(grid[c(y0):c(y1), c(x0):c(x1)].sum())
+                zones.append({"x0": x0, "x1": x1, "y0": y0, "y1": y1, "n": int(n),
+                              "pct": round(n / total * 100, 1) if total else 0.0})
+        thirds = [int(grid[:, :c(40)].sum()), int(grid[:, c(40):c(80)].sum()), int(grid[:, c(80):].sum())]
+        lanes = [int(grid[:c(30)].sum()), int(grid[c(30):c(50)].sum()), int(grid[c(50):].sum())]
+        return {"kind": kind, "cell": CELL, "nx": GRID_X, "ny": GRID_Y, "total": int(total),
+                "density": np.round(density, 3).tolist(), "zones": zones, "thirds": thirds, "lanes": lanes}
 
     def progressive_actions(self, player_id: int, kind: str) -> list[dict]:
         df = self.progressive[(self.progressive["player_id"] == player_id) & (self.progressive["kind"] == kind)]
@@ -203,22 +222,53 @@ class DataService:
         return _records(out)
 
     def predict_shot(self, params: dict) -> dict:
-        shot = synthetic_shots([params["x"]], [params["y"]], self.shots,
-                               defenders_in_cone=params["defenders_in_cone"])
-        shot["is_header"] = params["is_header"]
-        shot["first_time"] = params["first_time"]
-        shot["one_on_one"] = params["one_on_one"]
-        shot["defenders_within_3y"] = params["defenders_close"]
-        shot["nearest_defender_dist"] = 1.5 if params["defenders_close"] else float(
-            self.shots["nearest_defender_dist"].median())
-        shot["assist_type"] = params["assist_type"]
-        shot["gk_dist_to_goal"] = params["gk_dist_to_goal"]
-        shot["gk_dist_to_shot"] = max(float(shot["distance"].iloc[0]) - params["gk_dist_to_goal"], 0.5)
+        """xG de un tiro construido de forma coherente a partir de los controles del simulador."""
+        p, notes = dict(params), []
+        shot = synthetic_shots([p["x"]], [p["y"]], self.shots)
+        dist = float(shot["distance"].iloc[0])
+
+        # 1) Un mano a mano, por definición, no tiene defensores delante
+        if p["one_on_one"] and (p["defenders_in_cone"] or p["defenders_close"]):
+            p["defenders_in_cone"] = p["defenders_close"] = 0
+            notes.append("Mano a mano: sin defensores entre el balón y la portería")
+        # 2) El portero no puede salir más allá del tirador
+        gk = min(p["gk_dist_to_goal"], max(dist - 1.0, 0.0))
+        if gk < p["gk_dist_to_goal"]:
+            notes.append(f"Portero limitado a {gk:.1f} yardas (no puede pasar al tirador)".replace(".", ","))
+
+        # 3) El portero se coloca en la línea balón–centro de la portería (su posición natural)
+        shot["gk_dist_to_goal"] = max(gk, 0.3)          # 0 = bajo palos (no "portero ausente")
+        # "Portero encima" solo si ha salido a achicar: un tiro a 4 yardas con el portero
+        # en su sitio no debe contar como portero saliendo a los pies.
+        shot["gk_dist_to_shot"] = max(dist - gk, 0.5) if gk >= 3 else max(dist - gk, 3.5)
+        shot["gk_in_cone"] = True
+        # 4) Defensor más cercano coherente con lo elegido (valores típicos de los datos reales)
+        shot["defenders_in_cone"] = p["defenders_in_cone"]
+        shot["defenders_within_3y"] = p["defenders_close"]
+        shot["nearest_defender_dist"] = (self._near_def["close"] if p["defenders_close"]
+                                         else self._near_def["cone"] if p["defenders_in_cone"]
+                                         else self._near_def["free"])
+        for k in ("is_header", "first_time", "one_on_one"):
+            shot[k] = p[k]
+        shot["assist_type"] = p["assist_type"]
+
         xg = float(self.model.predict_proba(design_matrix(shot, self.columns))[:, 1][0])
         return {
             "xg": round(xg, 4),
-            "distance": round(float(shot["distance"].iloc[0]), 1),
+            "distance": round(dist, 1),
             "angle_deg": round(math.degrees(float(shot["angle"].iloc[0])), 1),
+            "gk_max": round(max(dist - 1.0, 0.0), 1),
+            "notes": notes,
+        }
+
+    @cached_property
+    def _near_def(self) -> dict:
+        """Mediana real de la distancia al defensor más cercano en cada situación."""
+        s = self.shots[self.shots["has_freeze_frame"]]
+        return {
+            "close": float(s.loc[s["defenders_within_3y"] > 0, "nearest_defender_dist"].median()),
+            "cone": float(s.loc[(s["defenders_within_3y"] == 0) & (s["defenders_in_cone"] > 0), "nearest_defender_dist"].median()),
+            "free": float(s.loc[(s["defenders_within_3y"] == 0) & (s["defenders_in_cone"] == 0), "nearest_defender_dist"].median()),
         }
 
     @staticmethod

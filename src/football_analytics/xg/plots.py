@@ -97,13 +97,15 @@ def synthetic_shots(xs, ys, shots: pd.DataFrame, defenders_in_cone: int = 1) -> 
     df["defenders_in_cone"] = defenders_in_cone
     df["defenders_within_3y"] = 0
     df["nearest_defender_dist"] = float(shots["nearest_defender_dist"].median())
-    df["gk_dist_to_goal"] = float(shots["gk_dist_to_goal"].median())
-    df["gk_dist_to_shot"] = (df["distance"] - df["gk_dist_to_goal"]).clip(lower=0.5)
+    df["gk_dist_to_goal"] = float(shots.loc[shots["gk_dist_to_goal"] > 0, "gk_dist_to_goal"].median())
+    # portero en su sitio (no ha salido a achicar): nunca "encima" del tirador
+    df["gk_dist_to_shot"] = (df["distance"] - df["gk_dist_to_goal"]).clip(lower=3.5)
     df["teammates_in_cone"] = 0
     for b in ["is_header", "first_time", "one_on_one", "open_goal", "follows_dribble",
               "aerial_won", "under_pressure"]:
         df[b] = False
     df["gk_in_cone"] = True
+    df["has_freeze_frame"] = True
     df["assist_type"] = "pass"
     df["play_pattern"] = "Regular Play"
     df["shot_type"] = "Open Play"

@@ -53,7 +53,7 @@ class ShotIn(BaseModel):
     one_on_one: bool = False
     defenders_in_cone: int = Field(1, ge=0, le=6, description="Defensores entre balón y portería")
     defenders_close: int = Field(0, ge=0, le=4, description="Defensores a menos de 3 yardas")
-    gk_dist_to_goal: float = Field(1.5, ge=0, le=20, description="Cuánto ha salido el portero (yardas)")
+    gk_dist_to_goal: float = Field(3.0, ge=0, le=20, description="Cuánto ha salido el portero (yardas)")
     assist_type: Literal["none", "pass", "cross", "through_ball", "cutback", "set_piece"] = "pass"
 
 

@@ -89,6 +89,10 @@
               <button data-kind="carry">Conducciones prog.</button>
             </div>
           </header>
+          <div class="toggle small" id="heat-view">
+            <button class="active" data-view="density">Mapa de calor</button>
+            <button data-view="zones">Zonas de juego</button>
+          </div>
           <div id="heatmap" class="chart"></div>
           <div id="heat-stats" class="heat-stats"></div>
         </article>
@@ -146,8 +150,8 @@
               <input type="range" name="defenders_in_cone" min="0" max="6" value="1"></label>
             <label>Defensores pegados (&lt; 3 yardas) <output id="o-close">0</output>
               <input type="range" name="defenders_close" min="0" max="4" value="0"></label>
-            <label>Portero adelantado (yardas) <output id="o-gk">1.5</output>
-              <input type="range" name="gk_dist_to_goal" min="0" max="12" step="0.5" value="1.5"></label>
+            <label>Distancia del portero a su portería (yardas) <output id="o-gk">3</output>
+              <input type="range" name="gk_dist_to_goal" min="0" max="12" step="0.5" value="3"></label>
             <label>Asistencia
               <select name="assist_type">
                 <option value="pass">Pase</option>

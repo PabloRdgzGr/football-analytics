@@ -7,7 +7,7 @@ Uso:
 Genera en data/processed/<slug>/:
     player_match.parquet  (una fila por jugador y partido)
     shots.parquet         (una fila por tiro)
-    grids.parquet         (mapas de calor: toques y acciones defensivas por celda de 5 yardas)
+    grids.parquet         (mapas de calor: toques y acciones defensivas por celda de 2 yardas)
     progressive.parquet   (pases y conducciones progresivas, con origen y destino)
     players.parquet       (temporada agregada, por 90)
 """
@@ -38,6 +38,7 @@ COMPETITIONS = {
 GROUPS = {"all-2015": ["premier-league-2015", "la-liga-2015", "serie-a-2015", "ligue-1-2015"]}
 
 OUT_DIR = ROOT / "data" / "processed"
+MIN_GRID_MINUTES = 600
 
 
 def build(slug: str, workers: int) -> None:
@@ -62,6 +63,9 @@ def build(slug: str, workers: int) -> None:
     sh.to_parquet(out / "shots.parquet", index=False)
     # rejillas de mapas de calor sumadas por temporada (jugador, tipo, celda)
     grids = (pd.DataFrame(tables["grids"]).groupby(["player_id", "kind", "gx", "gy"], as_index=False)["n"].sum())
+    # solo jugadores con minutos suficientes para salir en la web (ahorra espacio)
+    regulars = pm.groupby("player_id")["minutes"].sum().loc[lambda m: m >= MIN_GRID_MINUTES].index
+    grids = grids[grids["player_id"].isin(regulars)]
     grids.astype({"gx": "int8", "gy": "int8", "n": "int32"}).to_parquet(out / "grids.parquet", index=False)
     prog = pd.DataFrame(tables["progressive"]).round(1)
     prog.to_parquet(out / "progressive.parquet", index=False)

@@ -39,8 +39,10 @@ COUNT_METRICS = [
     "blocks", "aerials_won", "aerials_lost", "dribbled_past", "fouls",
 ]
 
-# Rejilla para mapas de calor: celdas de 5 x 5 yardas (24 x 16)
-GRID_X, GRID_Y = 24, 16
+# Rejilla para mapas de calor: celdas de 2 x 2 yardas (60 x 40). El suavizado
+# (filtro gaussiano) se hace después, en la API, con un radio definido en yardas.
+CELL = 2
+GRID_X, GRID_Y = 120 // CELL, 80 // CELL
 TOUCH_TYPES = {"Pass", "Carry", "Shot", "Dribble", "Clearance", "Interception", "Ball Recovery",
                "Block", "Miscontrol", "Dispossessed", "Ball Receipt*"}
 DEFENSIVE_TYPES = {"Pressure", "Interception", "Ball Recovery", "Block", "Clearance", "Foul Committed"}
@@ -102,7 +104,9 @@ def _is_progressive_carry(ev: dict) -> bool:
 
 
 def _cell(loc) -> tuple[int, int]:
-    return min(int(loc[0] // 5), GRID_X - 1), min(int(loc[1] // 5), GRID_Y - 1)
+    gx = min(max(int(loc[0] // CELL), 0), GRID_X - 1)
+    gy = min(max(int(loc[1] // CELL), 0), GRID_Y - 1)
+    return gx, gy
 
 
 def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:

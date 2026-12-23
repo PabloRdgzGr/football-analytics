@@ -2,7 +2,7 @@
 
 Pipeline de análisis de fútbol en Python que procesa **más de 1.500 partidos** con datos de eventos de StatsBomb (Premier League, LaLiga, Serie A y Ligue 1 15/16) y genera informes de scouting: **radar de percentiles por posición**, **mapa de tiros con xG**, **conclusión automática** y **búsqueda de jugadores similares entre ligas**.
 
-Incluye un **modelo de xG propio** entrenado con 37.488 tiros y la posición de defensores y portero en cada disparo, que **iguala al xG oficial de StatsBomb** en datos de test.
+Incluye un **modelo de xG propio** (XGBoost con restricciones monótonas) entrenado con 37.488 tiros y la posición de defensores y portero en cada disparo, que **iguala al xG oficial de StatsBomb** en datos de test.
 
 ![Web: ficha de jugador](docs/img/web-ficha.png)
 
@@ -58,7 +58,7 @@ A un central no se le mide por sus goles. Cada grupo de posición tiene su propi
 
 > **Pase progresivo:** pase completado que reduce al menos un 25 % la distancia a la portería y termina en el último 60 % del campo (sin contar córners ni saques de banda). **Conducción progresiva:** acerca el balón al menos 10 yardas a portería y termina en el último 60 % del campo.
 >
-> **Mapas de calor:** se construyen con la posición de cada evento (rejilla de 5 × 5 yardas). Son datos de eventos, no de *tracking*: muestran dónde interviene el jugador, no por dónde corre sin balón.
+> **Mapas de calor:** posición de cada evento en una rejilla de 2 × 2 yardas, suavizada con un filtro gaussiano (`scipy.ndimage.gaussian_filter`, σ = 4 yardas) y dibujada con curvas de nivel (`d3.contours`). Se excluyen los saques de centro, que crearían un falso foco en el círculo central. La vista *Zonas de juego* reparte las acciones en 30 zonas (6 alturas × 5 carriles). Son datos de eventos, no de *tracking*: muestran dónde interviene el jugador, no por dónde corre sin balón.
 
 ## Modelo de xG propio
 
@@ -77,11 +77,19 @@ El xG (*expected goals*) estima la probabilidad de que un tiro acabe en gol. En 
 | Modelo | Log loss ↓ | Brier ↓ | ROC AUC ↑ |
 |---|---|---|---|
 | Base (distancia + ángulo + cabezazo) | 0,268 | 0,076 | 0,781 |
-| Regresión logística completa | 0,256 | 0,073 | 0,804 |
-| **XGBoost (modelo propio)** | **0,249** | **0,071** | **0,817** |
+| Regresión logística completa | 0,254 | 0,072 | 0,808 |
+| **XGBoost con restricciones monótonas (modelo propio)** | **0,250** | **0,071** | **0,816** |
 | xG oficial de StatsBomb (referencia) | 0,250 | 0,071 | 0,818 |
 
-Para comprobar que generaliza, también se entrena con 3 ligas y se evalúa en la cuarta (LaLiga, nunca vista): log loss 0,2555, idéntico al de StatsBomb.
+Para comprobar que generaliza, también se entrena con 3 ligas y se evalúa en la cuarta (LaLiga, nunca vista): log loss 0,256, prácticamente igual que el de StatsBomb (0,256).
+
+**Un modelo preciso no basta: tiene que ser lógico.** Al probar el simulador se vio que la primera versión de XGBoost, aunque acertaba igual de bien, a veces *bajaba* el xG al acercarse a portería: los árboles aprenden "escalones" donde hay pocos datos. Se corrigió así:
+
+- **Restricciones monótonas:** más distancia, más defensores en el cono o pegados al tirador, un cabezazo o tirar bajo presión **nunca** suben el xG; más ángulo, un mano a mano o la portería vacía **nunca** lo bajan. Al portero se le deja libre a propósito, porque salir puede achicar o dejarle batido.
+- **Variables sin redundancia:** la distancia portero–tirador (casi idéntica a distancia − salida del portero) se sustituye por una señal clara: *portero encima del tirador* (≤ 3 yardas).
+- **Un fallo de datos corregido:** cuando el portero no aparece en el *freeze frame* se guardaba como "distancia 0", y el modelo lo confundía con "portero bajo palos" (en esos tiros se marcaba el 34 %). Ahora es una variable propia, *portero no visible*.
+
+El resultado es igual de preciso y además coherente. Los tests lo comprueban: acercarse por el centro nunca empeora el tiro y añadir defensores nunca lo mejora.
 
 | | |
 |---|---|
@@ -92,11 +100,11 @@ Para comprobar que generaliza, también se entrena con 3 ligas y se evalúa en l
 
 | Jugador | Equipo | Tiros | Goles | xG | Diferencia |
 |---|---|---|---|---|---|
-| Gonzalo Higuaín | Napoli | 179 | 33 | 23,4 | +9,6 |
-| Luis Suárez | Barcelona | 134 | 37 | 27,9 | +9,1 |
-| Gareth Bale | Real Madrid | 81 | 19 | 10,0 | +9,0 |
-| Zlatan Ibrahimović | PSG | 142 | 31 | 22,1 | +8,9 |
-| Antoine Griezmann | Atlético de Madrid | 90 | 21 | 13,6 | +7,4 |
+| Gonzalo Higuaín | Napoli | 179 | 33 | 23,3 | +9,7 |
+| Zlatan Ibrahimović | Paris Saint-Germain | 142 | 31 | 21,5 | +9,5 |
+| Luis Suárez | Barcelona | 134 | 37 | 28,2 | +8,8 |
+| Gareth Bale | Real Madrid | 81 | 19 | 10,2 | +8,8 |
+| Antoine Griezmann | Atlético Madrid | 90 | 21 | 14,4 | +6,6 |
 
 ```bash
 python scripts/train_xg.py   # entrena, evalúa, guarda el modelo en models/ y genera los gráficos

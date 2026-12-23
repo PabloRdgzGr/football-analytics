@@ -16,7 +16,7 @@ d3.timeFormatDefaultLocale({
   shortMonths: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
 });
 
-const state = { meta: null, player: null, shots: [], xgSource: "xg_model", heatKind: "touches" };
+const state = { meta: null, player: null, shots: [], xgSource: "xg_model", heatKind: "touches", heatView: "density" };
 
 // ---------- utilidades ----------
 const $ = (sel) => document.querySelector(sel);
@@ -401,6 +401,7 @@ async function drawHeat() {
   const id = state.player.player_id, kind = state.heatKind;
   $("#heat-sub").textContent = HEAT_SUB[kind];
   const P = drawFullPitch("#heatmap");
+  $("#heat-view").hidden = kind === "pass" || kind === "carry";
   if (kind === "pass" || kind === "carry") {
     const acts = await api(`/api/jugadores/${id}/progresivos?tipo=${kind}`);
     const color = kind === "pass" ? C.accent : "#9C78F5";
@@ -418,39 +419,58 @@ async function drawHeat() {
     return;
   }
   const h = await api(`/api/jugadores/${id}/mapa-calor?tipo=${kind}`);
-  // 1) suavizado gaussiano (σ = 1 celda) sobre la rejilla de 5 yardas
-  const ny = h.grid.length, nx = h.grid[0].length, K = [0.25, 0.5, 0.25];
-  const smooth = h.grid.map((row, y) => row.map((_, x) => {
-    let v = 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const yy = Math.min(Math.max(y + dy, 0), ny - 1), xx = Math.min(Math.max(x + dx, 0), nx - 1);
-      v += h.grid[yy][xx] * K[dy + 1] * K[dx + 1];
-    }
-    return v;
-  }));
-  // 2) escala relativa a las zonas más activas (percentil 97, para que una celda aislada no lo aplaste todo)
-  const vals = smooth.flat().filter((v) => v > 0).sort(d3.ascending);
-  const vmax = d3.quantile(vals, 0.97) || 1;
-  // 3) por debajo del 25 % de ese máximo no se pinta: así solo destacan sus zonas de verdad
-  const color = d3.interpolateRgbBasis(["#3F5716", "#7DA324", "#B5DC3F", "#DDF98A"]);
-  const level = (v) => Math.max(0, Math.min(1, (v / vmax - 0.25) / 0.75));
-  P.svg.append("defs").append("filter").attr("id", "blur").attr("x", "-10%").attr("y", "-10%").attr("width", "120%").attr("height", "120%")
-    .append("feGaussianBlur").attr("stdDeviation", P.k * 1.9);
-  const cells = [];
-  h.grid.forEach((row, gy) => row.forEach((n, gx) => cells.push({ gx, gy, n, t: level(smooth[gy][gx]) })));
-  P.heat.append("g").attr("filter", "url(#blur)").selectAll("rect").data(cells.filter((d) => d.t > 0)).join("rect")
-    .attr("x", (d) => P.px(d.gx * 5, 0)[0]).attr("y", (d) => P.px(0, d.gy * 5)[1])
-    .attr("width", 5 * P.k + 0.5).attr("height", 5 * P.k + 0.5)
-    .attr("fill", (d) => color(d.t))
-    .attr("fill-opacity", (d) => 0.25 + 0.75 * Math.pow(d.t, 0.8));
-  // tooltip por celda (zonas invisibles por encima)
-  P.svg.append("g").selectAll("rect").data(cells).join("rect")
-    .attr("x", (d) => P.px(d.gx * 5, 0)[0]).attr("y", (d) => P.px(0, d.gy * 5)[1])
-    .attr("width", 5 * P.k).attr("height", 5 * P.k).attr("fill", "transparent")
-    .on("mousemove", (ev, d) => showTip(`<b>${d.n}</b> acciones<br><span class="t-muted">${fmt(d.n / Math.max(h.total, 1) * 100, 1)} % del total</span>`, ev))
-    .on("mouseleave", hideTip);
+  if (state.heatView === "zones") drawZones(P, h); else drawDensity(P, h);
   drawHeatStats(h.total, h.thirds, h.lanes, kind === "touches" ? "toques" : "acciones defensivas", "Por tercios del campo");
 }
+
+// Densidad: el servidor ya la suaviza (filtro gaussiano de scipy, σ = 4 yardas);
+// aquí solo se trazan curvas de nivel (como un mapa topográfico).
+function drawDensity(P, h) {
+  const values = h.density.flat();
+  const levels = d3.range(0.2, 1.0001, 0.1);  // por debajo del 20 % del máximo no se pinta
+  const contours = d3.contours().size([h.nx, h.ny]).thresholds(levels)(values);
+  const color = d3.interpolateRgbBasis(["#3F5716", "#7DA324", "#B5DC3F", "#E2FA97"]);
+  const scale = h.cell * P.k;
+  const path = d3.geoPath(d3.geoIdentity().scale(scale).translate([P.px(0, 0)[0], P.px(0, 0)[1]]));
+  P.heat.selectAll("path").data(contours).join("path")
+    .attr("d", path)
+    .attr("fill", (d) => color((d.value - 0.2) / 0.8))
+    .attr("fill-opacity", (d) => 0.35 + 0.6 * ((d.value - 0.2) / 0.8))
+    .attr("stroke", C.bg).attr("stroke-opacity", 0.35).attr("stroke-width", 0.6);
+  // tooltip: densidad relativa en el punto
+  P.svg.append("rect").attr("x", P.px(0, 0)[0]).attr("y", P.px(0, 0)[1])
+    .attr("width", 120 * P.k).attr("height", 80 * P.k).attr("fill", "transparent")
+    .on("mousemove", (ev) => {
+      const [mx, my] = d3.pointer(ev);
+      const gx = Math.floor((mx - P.px(0, 0)[0]) / scale), gy = Math.floor((my - P.px(0, 0)[1]) / scale);
+      const v = h.density[gy]?.[gx] ?? 0;
+      showTip(`Intensidad <b>${Math.round(v * 100)} %</b> del máximo<br><span class="t-muted">Densidad suavizada (σ = 4 yardas)</span>`, ev);
+    })
+    .on("mouseleave", hideTip);
+}
+
+// Zonas de juego de posición: 6 alturas x 5 carriles, con el % de acciones en cada una
+function drawZones(P, h) {
+  const max = d3.max(h.zones, (z) => z.pct) || 1;
+  const g = P.heat.selectAll("g.zone").data(h.zones).join("g").attr("class", "zone");
+  g.append("rect")
+    .attr("x", (z) => P.px(z.x0, z.y0)[0] + 1).attr("y", (z) => P.px(z.x0, z.y0)[1] + 1)
+    .attr("width", (z) => (z.x1 - z.x0) * P.k - 2).attr("height", (z) => (z.y1 - z.y0) * P.k - 2)
+    .attr("rx", 4).attr("fill", C.accent).attr("fill-opacity", (z) => 0.04 + 0.86 * Math.pow(z.pct / max, 0.9));
+  g.append("text")
+    .attr("x", (z) => P.px((z.x0 + z.x1) / 2, 0)[0]).attr("y", (z) => P.px(0, (z.y0 + z.y1) / 2)[1])
+    .attr("text-anchor", "middle").attr("dominant-baseline", "central").attr("font-size", 13).attr("font-weight", 700)
+    .attr("fill", (z) => (z.pct / max > 0.55 ? C.bg : C.text))
+    .text((z) => (z.pct >= 0.5 ? `${Math.round(z.pct)}%` : ""));
+  g.on("mousemove", (ev, z) => showTip(`<b>${fmt(z.pct, 1)} %</b> de sus acciones<br><span class="t-muted">${z.n} acciones en esta zona</span>`, ev))
+    .on("mouseleave", hideTip);
+}
+
+document.querySelectorAll("#heat-view button").forEach((b) => b.addEventListener("click", () => {
+  state.heatView = b.dataset.view;
+  document.querySelectorAll("#heat-view button").forEach((x) => x.classList.toggle("active", x === b));
+  drawHeat();
+}));
 
 function drawHeatStats(total, thirds, lanes, noun, title) {
   const bar = (vals, labels) => {
@@ -506,7 +526,9 @@ function initSimulator() {
 }
 
 function formParams() {
-  const f = new FormData($("#xg-form"));
+  const form = $("#xg-form");
+  if (form.elements.one_on_one.checked) { form.elements.defenders_in_cone.value = 0; form.elements.defenders_close.value = 0; }
+  const f = new FormData(form);
   return {
     x: sim.x, y: sim.y,
     defenders_in_cone: +f.get("defenders_in_cone"), defenders_close: +f.get("defenders_close"),
@@ -527,7 +549,9 @@ function drawSimShot(p) {
     const [dx, dy] = px(p.x + (120 - p.x) * t, p.y + (40 - p.y) * t + off);
     layer.append("circle").attr("cx", dx).attr("cy", dy).attr("r", 7).attr("fill", "#1F8CC9").attr("stroke", C.bg).attr("stroke-width", 2);
   }
-  const [gx, gy] = px(120 - Math.max(p.gk_dist_to_goal, 0.6), 40 + (p.y - 40) * (p.gk_dist_to_goal / Math.max(120 - p.x, 1)) * 0.6);
+  // portero en la línea entre el centro de la portería y el balón (igual que en el modelo)
+  const dist = Math.hypot(120 - p.x, 40 - p.y) || 1, t = Math.min(Math.max(p.gk_dist_to_goal, 0.6), dist - 1) / dist;
+  const [gx, gy] = px(120 + (p.x - 120) * t, 40 + (p.y - 40) * t);
   layer.append("circle").attr("cx", gx).attr("cy", gy).attr("r", 8).attr("fill", "#F59E0B").attr("stroke", C.bg).attr("stroke-width", 2);
   layer.append("circle").attr("cx", s[0]).attr("cy", s[1]).attr("r", 9).attr("fill", C.text).attr("stroke", C.bg).attr("stroke-width", 2);
 }
@@ -541,7 +565,12 @@ const updateSimulator = debounce(async () => {
   const res = await api("/api/xg", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
   $("#xg-value").textContent = fmt(res.xg, 2);
   $("#xg-bar-fill").style.width = `${Math.min(res.xg * 100, 100)}%`;
-  $("#xg-geo").textContent = `Distancia ${fmt(res.distance)} yardas · ángulo de tiro ${fmt(res.angle_deg, 0)}° · marcaría ${fmt(res.xg * 100, 0)} de cada 100`;
+  $("#xg-geo").innerHTML = `Distancia ${fmt(res.distance)} yardas · ángulo de tiro ${fmt(res.angle_deg, 0)}° · marcaría ${fmt(res.xg * 100, 0)} de cada 100`
+    + res.notes.map((n) => `<br><span class="note">ⓘ ${escapeHtml(n)}</span>`).join("");
+  // controles coherentes con el escenario
+  const form = $("#xg-form");
+  ["defenders_in_cone", "defenders_close"].forEach((n) => { form.elements[n].disabled = p.one_on_one; });
+  form.elements.gk_dist_to_goal.max = Math.min(12, Math.max(res.gk_max, 0));
 }, 90);
 $("#xg-form").addEventListener("input", updateSimulator);
 
