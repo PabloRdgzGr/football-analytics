@@ -1,0 +1,89 @@
+"""Entrena y evalúa el modelo de xG propio y genera sus gráficos.
+
+Uso:
+    python scripts/train_xg.py
+
+Requiere haber procesado antes las ligas con scripts/build_dataset.py.
+Salidas:
+    models/xg_xgboost.json, models/xg_features.json   modelo listo para usar
+    reports/xg/metrics.csv, reports/xg/finishers.csv  métricas y rematadores
+    docs/img/xg_*.png                                  gráficos para el README
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from football_analytics.xg.model import (  # noqa: E402
+    fit_final, model_shots, out_of_fold_xg, save_xgboost, split_by_match, train_and_evaluate,
+)
+from football_analytics.xg.plots import (  # noqa: E402
+    plot_calibration, plot_feature_importance, plot_xg_map, plot_defence_effect,
+)
+
+
+def main() -> None:
+    files = sorted((ROOT / "data" / "processed").glob("*/shots.parquet"))
+    if not files:
+        sys.exit("No hay datos procesados. Ejecuta antes scripts/build_dataset.py --comp all-2015")
+    all_shots = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+    shots = model_shots(all_shots)
+    print(f"{len(shots):,} tiros sin penalti · {shots['is_goal'].mean():.1%} acaban en gol")
+
+    # 1) Split aleatorio por partidos (80/20)
+    train, test = split_by_match(shots)
+    res = train_and_evaluate(train, test)
+    print("\nTest aleatorio (20 % de los partidos):")
+    print(res.metrics.round(4).to_string(index=False))
+
+    # 2) Generalización: entrenar con 3 ligas y evaluar en la cuarta
+    holdout = "LaLiga 15/16"
+    res_league = train_and_evaluate(shots[shots["competition"] != holdout],
+                                    shots[shots["competition"] == holdout])
+    print(f"\nEntrenado sin {holdout}, evaluado en {holdout}:")
+    print(res_league.metrics.round(4).to_string(index=False))
+
+    out = ROOT / "reports" / "xg"
+    out.mkdir(parents=True, exist_ok=True)
+    pd.concat([res.metrics.assign(evaluacion="20 % partidos"),
+               res_league.metrics.assign(evaluacion=f"liga no vista: {holdout}")]
+              ).to_csv(out / "metrics.csv", index=False)
+
+    # 3) Modelo final con todos los tiros
+    xgb, columns = fit_final(shots)
+    save_xgboost(xgb, columns, ROOT / "models")
+    print("\n✓ modelo guardado en models/")
+
+    # 4) Rematadores: goles reales frente a nuestro xG.
+    #    Predicciones fuera de muestra (5 folds por partido): cada tiro lo valora
+    #    un modelo que no lo vio al entrenar, si no la comparación estaría sesgada.
+    np_shots = shots.copy()
+    np_shots["xg_model"] = out_of_fold_xg(shots)
+    fin = (np_shots.groupby(["player_id", "player", "team", "competition"])
+           .agg(tiros=("is_goal", "size"), goles=("is_goal", "sum"),
+                xg_modelo=("xg_model", "sum"), xg_statsbomb=("xg", "sum"))
+           .reset_index())
+    fin = fin[fin["tiros"] >= 40]
+    fin["goles_menos_xg"] = fin["goles"] - fin["xg_modelo"]
+    fin = fin.sort_values("goles_menos_xg", ascending=False).round(2)
+    fin.drop(columns="player_id").to_csv(out / "finishers.csv", index=False)
+    print("\nMejores definidores (goles − xG propio, mínimo 40 tiros):")
+    print(fin[["player", "team", "tiros", "goles", "xg_modelo", "goles_menos_xg"]].head(8).to_string(index=False))
+
+    # 5) Gráficos
+    img = ROOT / "docs" / "img"
+    img.mkdir(parents=True, exist_ok=True)
+    plot_calibration(res.test, ["XGBoost", "Logística completa"], img / "xg_calibracion.png")
+    plot_feature_importance(xgb, columns, img / "xg_importancia.png")
+    plot_xg_map(xgb, columns, shots, img / "xg_mapa.png")
+    plot_defence_effect(xgb, columns, shots, img / "xg_efecto_defensa.png")
+    print("✓ gráficos en docs/img/")
+
+
+if __name__ == "__main__":
+    main()

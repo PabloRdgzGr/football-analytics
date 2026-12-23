@@ -10,6 +10,7 @@ from collections import defaultdict
 import pandas as pd
 
 from .minutes import minutes_played, primary_positions
+from .xg.features import shot_features
 
 GOAL = (120.0, 40.0)
 
@@ -149,6 +150,7 @@ def match_tables(match_id: int, events: list[dict]) -> tuple[list[dict], list[di
         })
 
     shot_rows = []
+    events_by_id = {ev["id"]: ev for ev in events}
     for ev in events:
         if ev["type"]["name"] != "Shot":
             continue
@@ -171,7 +173,7 @@ def match_tables(match_id: int, events: list[dict]) -> tuple[list[dict], list[di
             "technique": shot.get("technique", {}).get("name"),
             "play_pattern": ev.get("play_pattern", {}).get("name"),
             "under_pressure": bool(ev.get("under_pressure", False)),
-            "first_time": bool(shot.get("first_time", False)),
+            **shot_features(ev, events_by_id),
         })
     return player_rows, shot_rows
 
