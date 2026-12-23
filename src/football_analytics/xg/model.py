@@ -102,6 +102,10 @@ def make_models() -> dict:
             n_estimators=500, learning_rate=0.03, max_depth=4, min_child_weight=10,
             subsample=0.8, colsample_bytree=0.8, reg_lambda=2.0,
             monotone_constraints=MONOTONE,
+            # base_score fijo: las versiones antiguas de XGBoost no leen el formato en que
+            # las nuevas guardan este valor y usan 0,5 por defecto (inflaba todo el xG).
+            # Fijándolo a 0,5 el modelo se interpreta igual en cualquier versión.
+            base_score=0.5,
             eval_metric="logloss", n_jobs=4, random_state=42,
         )),
     }
@@ -159,16 +163,37 @@ def out_of_fold_xg(shots: pd.DataFrame, folds: int = 5) -> np.ndarray:
     return pred
 
 
-def save_xgboost(model: XGBClassifier, columns: list[str], folder: Path) -> None:
+def save_xgboost(model: XGBClassifier, columns: list[str], folder: Path,
+                 check_rows: pd.DataFrame | None = None) -> None:
+    """Guarda el modelo, sus columnas y unos tiros de control con su xG esperado."""
     folder.mkdir(parents=True, exist_ok=True)
     model.save_model(folder / "xg_xgboost.json")
     (folder / "xg_features.json").write_text(json.dumps(columns, indent=2), encoding="utf-8")
+    if check_rows is not None:
+        X = check_rows[columns]
+        check = {"rows": X.values.tolist(),
+                 "expected": model.predict_proba(X)[:, 1].tolist()}
+        (folder / "xg_check.json").write_text(json.dumps(check), encoding="utf-8")
+
+
+class ModelCheckError(RuntimeError):
+    pass
 
 
 def load_xgboost(folder: Path) -> tuple[XGBClassifier, list[str]]:
     model = XGBClassifier()
     model.load_model(folder / "xg_xgboost.json")
     columns = json.loads((folder / "xg_features.json").read_text(encoding="utf-8"))
+    check_file = folder / "xg_check.json"
+    if check_file.exists():  # autocomprobación: ¿predice igual que cuando se entrenó?
+        check = json.loads(check_file.read_text(encoding="utf-8"))
+        got = model.predict_proba(pd.DataFrame(check["rows"], columns=columns))[:, 1]
+        if np.max(np.abs(got - np.array(check["expected"]))) > 0.01:
+            import xgboost
+            raise ModelCheckError(
+                f"El modelo de xG no da los resultados esperados con XGBoost {xgboost.__version__}. "
+                "Actualízalo con: pip install -U xgboost   (o reentrena con: python scripts/train_xg.py)"
+            )
     return model, columns
 
 

@@ -20,7 +20,7 @@ from scipy.ndimage import gaussian_filter
 from football_analytics.metrics import CELL, GRID_X, GRID_Y
 from football_analytics.percentiles import METRICS, TEMPLATES, add_percentiles, player_percentiles
 from football_analytics.similarity import similar_players
-from football_analytics.xg.model import design_matrix, load_xgboost, predict_xg
+from football_analytics.xg.model import GK_TYPICAL_DIST, design_matrix, load_xgboost, predict_xg
 from football_analytics.xg.plots import synthetic_shots
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -240,7 +240,8 @@ class DataService:
         shot["gk_dist_to_goal"] = max(gk, 0.3)          # 0 = bajo palos (no "portero ausente")
         # "Portero encima" solo si ha salido a achicar: un tiro a 4 yardas con el portero
         # en su sitio no debe contar como portero saliendo a los pies.
-        shot["gk_dist_to_shot"] = max(dist - gk, 0.5) if gk >= 3 else max(dist - gk, 3.5)
+        # (salir a achicar = adelantarse claramente más allá de su posición habitual, ~3 yardas)
+        shot["gk_dist_to_shot"] = max(dist - gk, 0.5) if gk > GK_TYPICAL_DIST + 1 else max(dist - gk, 3.5)
         shot["gk_in_cone"] = True
         # 4) Defensor más cercano coherente con lo elegido (valores típicos de los datos reales)
         shot["defenders_in_cone"] = p["defenders_in_cone"]

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -61,7 +61,8 @@ class ShotIn(BaseModel):
 @app.get("/api/meta", tags=["meta"])
 def meta():
     d = data()
-    return {"leagues": d.leagues, "groups": d.groups, "metrics": d.metrics(), "min_minutes": 900}
+    return {"leagues": d.leagues, "groups": d.groups, "metrics": d.metrics(), "min_minutes": 900,
+            "version": _asset_version()}
 
 
 @app.get("/api/jugadores", tags=["jugadores"])
@@ -121,6 +122,21 @@ def xg(shot: ShotIn):
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+def _asset_version() -> str:
+    """Huella de los archivos de la web: cambia en cuanto se edita cualquiera de ellos."""
+    return str(int(max((STATIC / f).stat().st_mtime for f in ("app.js", "styles.css", "index.html"))))
+
+
+NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
+
+
 @app.get("/", include_in_schema=False)
 def index():
-    return FileResponse(STATIC / "index.html")
+    # Se añade ?v=<versión> a CSS y JS para que el navegador nunca mezcle archivos
+    # de versiones distintas (la causa de "la web sale vacía tras actualizar").
+    v = _asset_version()
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = html.replace("/static/styles.css", f"/static/styles.css?v={v}")
+    html = html.replace("/static/app.js", f"/static/app.js?v={v}")
+    html = html.replace("<head>", f'<head>\n  <meta name="app-version" content="{v}">', 1)
+    return HTMLResponse(html, headers=NO_CACHE)

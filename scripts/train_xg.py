@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from football_analytics.xg.model import (  # noqa: E402
-    fit_final, model_shots, out_of_fold_xg, save_xgboost, split_by_match, train_and_evaluate,
+    design_matrix, fit_final, model_shots, out_of_fold_xg, save_xgboost, split_by_match, train_and_evaluate,
 )
 from football_analytics.xg.plots import (  # noqa: E402
     plot_calibration, plot_feature_importance, plot_xg_map, plot_defence_effect,
@@ -56,7 +56,8 @@ def main() -> None:
 
     # 3) Modelo final con todos los tiros
     xgb, columns = fit_final(shots)
-    save_xgboost(xgb, columns, ROOT / "models")
+    check_rows = design_matrix(shots.sample(20, random_state=0), columns)
+    save_xgboost(xgb, columns, ROOT / "models", check_rows)
     print("\n✓ modelo guardado en models/")
 
     # 4) Rematadores: goles reales frente a nuestro xG.

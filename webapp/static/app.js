@@ -419,6 +419,11 @@ async function drawHeat() {
     return;
   }
   const h = await api(`/api/jugadores/${id}/mapa-calor?tipo=${kind}`);
+  if (!h.density) {   // servidor de una versión anterior
+    P.svg.append("text").attr("x", P.W / 2).attr("y", P.H / 2).attr("text-anchor", "middle").attr("fill", C.text)
+      .attr("font-size", 16).text("Reinicia el servidor (Ctrl+C y python run.py) para ver el mapa nuevo");
+    return;
+  }
   if (state.heatView === "zones") drawZones(P, h); else drawDensity(P, h);
   drawHeatStats(h.total, h.thirds, h.lanes, kind === "touches" ? "toques" : "acciones defensivas", "Por tercios del campo");
 }
@@ -583,6 +588,13 @@ window.addEventListener("hashchange", route);
 
 (async function init() {
   state.meta = await api("/api/meta");
+  // Si la página y el servidor son de versiones distintas (servidor sin reiniciar
+  // o página antigua en caché), se avisa en lugar de mostrar gráficos vacíos.
+  const pageVersion = document.querySelector('meta[name="app-version"]')?.content;
+  if (pageVersion && state.meta.version && pageVersion !== state.meta.version) {
+    document.body.insertAdjacentHTML("afterbegin", `<div class="update-banner">Hay una versión nueva de la web.
+      <button onclick="location.reload()">Recargar</button></div>`);
+  }
   for (const lg of state.meta.leagues) {
     leagueFilter.add(new Option(lg, lg));
     $("#rk-league").add(new Option(lg, lg));
