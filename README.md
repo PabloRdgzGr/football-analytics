@@ -16,12 +16,31 @@ python run.py          # o F5 en VS Code → "Lanzar la web"
 Se abre sola en el navegador (`http://127.0.0.1:8000`):
 
 - **Jugadores:** buscador con autocompletado, **radar de percentiles adaptado a cada posición**, **mapas de calor** (toques y acciones defensivas) y flechas de pases y conducciones progresivas, mapa de tiros (xG propio o de StatsBomb en cada tiro), goles vs. xG acumulados durante la temporada, conclusión automática y jugadores similares de cualquier liga.
+- **Equipos:** clasificación real frente a la **esperada (xPts)**, ficha de cada equipo con su **estilo de juego** (posesión, PPDA, field tilt, verticalidad, altura defensiva), por dónde ataca, evolución del xG partido a partido, partidos y plantilla.
+- **Partidos:** marcador con probabilidades de victoria según las ocasiones, **carrera de xG** minuto a minuto, mapa de tiros de los dos equipos, estadísticas comparadas y **redes de pases**.
+- **Comparador:** dos jugadores cara a cara, con los radares superpuestos, quién gana cada métrica y un índice de parecido de perfil (por ejemplo, Kanté y Busquets salen como perfiles opuestos: destructor frente a organizador).
 - **Ranking:** los mejores por 90 minutos en cualquier métrica, filtrando por liga y posición.
-- **Simulador de xG:** colocas un tiro en el campo, ajustas defensores, portero y tipo de asistencia, y el modelo calcula al momento la probabilidad de gol.
+- **Simulador de xG:** colocas un tiro en el campo, ajustas defensores, portero y tipo de asistencia, y el modelo calcula al momento la probabilidad de gol **y explica por qué** (valores SHAP: cuánto suma o resta cada variable respecto al tiro medio).
 
 La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs`.
 
 ![Simulador de xG](docs/img/web-simulador.png)
+
+### Comparador
+
+![Comparador: Vardy vs. Suárez](docs/img/web-comparador.png)
+
+### Equipos y partidos
+
+**¿Mereció Leicester ganar la Premier?** Con la calidad de sus ocasiones, sus puntos esperados eran 67,6 (4º), frente a los 81 reales. El mejor equipo por juego fue el Arsenal (76,7 xPts). En LaLiga, Real Madrid y Atlético sumaron 13 y 15 puntos más de lo esperado, y el Atlético de Simeone fue la mejor defensa por xG en contra (0,68 por partido).
+
+| | |
+|---|---|
+| ![Clasificación real vs. esperada](docs/img/web-clasificacion.png) | ![Ficha de equipo](docs/img/web-equipo.png) |
+
+![Ficha de partido: carrera de xG, tiros, estadísticas y redes de pases](docs/img/web-partido.png)
+
+> **xPts:** cada tiro se trata como un ensayo con probabilidad = su xG. La distribución exacta de goles de cada equipo (Poisson-binomial, por convolución) da la probabilidad de victoria, empate y derrota, y de ahí los puntos esperados. **PPDA:** pases que permite el rival en su salida (su 60 % del campo) por cada acción defensiva propia en esa zona; cuanto más bajo, más presión. **Field tilt:** % de los pases en el último tercio que son del equipo. **Red de pases:** posición media de cada titular y pases completados entre ellos hasta el primer cambio.
 
 ### Informe estático (PNG)
 
@@ -37,6 +56,7 @@ La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs
 | `percentiles.py` | Plantillas de radar por posición y percentiles por liga y posición (con métricas invertidas) |
 | `similarity.py` | Jugadores similares (similitud del coseno sobre el perfil de percentiles) |
 | `insights.py` | Conclusión automática en lenguaje natural |
+| `teams.py` | Estilo de juego por partido (posesión, PPDA, field tilt…), redes de pases y puntos esperados (xPts) |
 | `xg/` | Modelo de xG propio: variables con freeze frames, entrenamiento, evaluación y gráficos |
 | `viz/` | Radar de percentiles, mapa de tiros e informe completo (tema oscuro) |
 | `webapp/` | API REST (FastAPI + Pydantic) y web interactiva (HTML/CSS/JS + D3) |
@@ -88,6 +108,8 @@ Para comprobar que generaliza, también se entrena con 3 ligas y se evalúa en l
 - **Restricciones monótonas:** más distancia, más defensores en el cono o pegados al tirador, un cabezazo o tirar bajo presión **nunca** suben el xG; más ángulo, un mano a mano o la portería vacía **nunca** lo bajan. Al portero se le deja libre a propósito, porque salir puede achicar o dejarle batido.
 - **Variables sin redundancia:** la distancia portero–tirador (casi idéntica a distancia − salida del portero) se sustituye por una señal clara: *portero encima del tirador* (≤ 3 yardas).
 - **Un fallo de datos corregido:** cuando el portero no aparece en el *freeze frame* se guardaba como "distancia 0", y el modelo lo confundía con "portero bajo palos" (en esos tiros se marcaba el 34 %). Ahora es una variable propia, *portero no visible*.
+
+**Explicabilidad:** el simulador descompone cada predicción con los **valores SHAP exactos** de XGBoost (`pred_contribs`). Se calculan en log-odds y se pasan a "puntos de xG" sumándolos en orden de importancia sobre la sigmoide, así que las aportaciones suman exactamente el xG final (lo comprueba un test).
 
 El resultado es igual de preciso y además coherente. Los tests lo comprueban: acercarse por el centro nunca empeora el tiro y añadir defensores nunca lo mejora.
 

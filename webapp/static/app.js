@@ -43,11 +43,16 @@ function showTip(html, ev) {
 const hideTip = () => { tip.hidden = true; };
 
 // ---------- pestañas ----------
+const TAB_OF = { team: "teams", match: "teams" };
+const cmp = { a: null, b: null };   // vistas sin pestaña propia
 function setView(view) {
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
+  const tab = TAB_OF[view] || view;
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === tab));
   document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${view}`; });
   if (view === "ranking") loadRanking();
   if (view === "xg") initSimulator();
+  if (view === "teams") loadTable();
+  if (view === "compare" && !cmp.a) $("#cmp-a").focus();
 }
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => setView(t.dataset.view)));
 
@@ -102,7 +107,7 @@ async function loadPlayer(id) {
   state.shots = shots;
   document.title = `${p.player} · Football Analytics`;
   $("#p-name").textContent = p.player;
-  $("#p-meta").textContent = `${p.team} · ${p.competition} · ${p.position} · ${p.minutes.toLocaleString("es-ES")} min en ${p.matches} partidos`;
+  $("#p-meta").innerHTML = `<a class="link" href="${teamHash(p.team, p.competition)}">${escapeHtml(p.team)}</a> · ${escapeHtml(p.competition)} · ${escapeHtml(p.position)} · ${p.minutes.toLocaleString("es-ES")} min en ${p.matches} partidos`;
   $("#radar-sub").textContent = `vs. ${p.pool_size} ${p.position_group.toLowerCase()} de la ${p.competition} · mínimo ${p.min_minutes} min · valores por 90`;
   $("#p-kpis").innerHTML = p.kpis.map((k) =>
     `<div class="kpi"><b>${typeof k.value === "string" || Number.isInteger(k.value) ? k.value : fmt(k.value)}</b><span>${escapeHtml(k.label)}</span></div>`).join("");
@@ -375,8 +380,9 @@ function drawFullPitch(container, k = 6, pad = 12) {
   const W = 120 * k + pad * 2, H = 80 * k + pad * 2;
   const svg = d3.select(container).html("").append("svg").attr("viewBox", `0 0 ${W} ${H}`);
   const px = (x, y) => [pad + x * k, pad + y * k];
-  svg.append("clipPath").attr("id", "pitch-clip").append("rect").attr("x", pad).attr("y", pad).attr("width", 120 * k).attr("height", 80 * k);
-  const heat = svg.append("g").attr("clip-path", "url(#pitch-clip)");
+  const clipId = `pitch-clip-${++drawFullPitch.n}`;   // id único: puede haber varios campos en la página
+  svg.append("clipPath").attr("id", clipId).append("rect").attr("x", pad).attr("y", pad).attr("width", 120 * k).attr("height", 80 * k);
+  const heat = svg.append("g").attr("clip-path", `url(#${clipId})`);
   const lines = svg.append("g").attr("fill", "none").attr("stroke", C.line).attr("stroke-width", 1.5);
   const rect = (x0, y0, x1, y1) => { const [a, b] = px(x0, y0), [c, d] = px(x1, y1); lines.append("rect").attr("x", a).attr("y", b).attr("width", c - a).attr("height", d - b); };
   rect(0, 0, 120, 80); rect(0, 18, 18, 62); rect(102, 18, 120, 62); rect(0, 30, 6, 50); rect(114, 30, 120, 50);
@@ -389,6 +395,8 @@ function drawFullPitch(container, k = 6, pad = 12) {
     .attr("fill", C.muted).attr("font-size", 13).text("Ataque →");
   return { svg, px, k, heat, arrows, W, H };
 }
+
+drawFullPitch.n = 0;
 
 const HEAT_SUB = {
   touches: "Toques de balón: pases, recepciones, conducciones, tiros, regates…",
@@ -570,6 +578,7 @@ const updateSimulator = debounce(async () => {
   const res = await api("/api/xg", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
   $("#xg-value").textContent = fmt(res.xg, 2);
   $("#xg-bar-fill").style.width = `${Math.min(res.xg * 100, 100)}%`;
+  drawExplanation(res.explanation);
   $("#xg-geo").innerHTML = `Distancia ${fmt(res.distance)} yardas · ángulo de tiro ${fmt(res.angle_deg, 0)}° · marcaría ${fmt(res.xg * 100, 0)} de cada 100`
     + res.notes.map((n) => `<br><span class="note">ⓘ ${escapeHtml(n)}</span>`).join("");
   // controles coherentes con el escenario
@@ -579,10 +588,363 @@ const updateSimulator = debounce(async () => {
 }, 90);
 $("#xg-form").addEventListener("input", updateSimulator);
 
+// Cascada SHAP: del tiro medio al xG de este tiro, variable a variable
+function drawExplanation(e) {
+  let cum = e.base;
+  const rows = e.steps.map((s) => { const r = { ...s, from: cum, to: cum + s.delta }; cum += s.delta; return r; });
+  const max = Math.max(e.base, ...rows.map((r) => Math.max(r.from, r.to)), e.xg) * 1.05;
+  const pctX = (v) => (v / max) * 100;
+  const bar = (from, to, col) => `<div style="left:${pctX(Math.min(from, to))}%;width:${Math.max(pctX(Math.abs(to - from)), 0.6)}%;background:${col}"></div>`;
+  const sign = (d) => `${d >= 0 ? "+" : "−"}${fmt(Math.abs(d), 2)}`;
+  $("#xg-explain").innerHTML =
+    `<div class="wf"><span class="name">Tiro medio</span><div class="track">${bar(0, e.base, "#4B5468")}</div><span class="d">${fmt(e.base, 2)}</span></div>` +
+    rows.map((r) => `<div class="wf"><span class="name">${escapeHtml(r.label)}${r.value ? `<small>${escapeHtml(r.value)}</small>` : ""}</span>
+      <div class="track">${bar(r.from, r.to, r.delta >= 0 ? "#86AE27" : "#C2410C")}</div>
+      <span class="d" style="color:${r.delta >= 0 ? "#A8D13A" : "#F07B4A"}">${sign(r.delta)}</span></div>`).join("") +
+    `<div class="wf total"><span class="name"><b>xG de este tiro</b></span><div class="track">${bar(0, e.xg, C.accent)}</div><span class="d" style="color:${C.accent}">${fmt(e.xg, 2)}</span></div>`;
+}
+
+// ======================================================================
+// EQUIPOS Y PARTIDOS
+// ======================================================================
+const HOME_C = C.accent, AWAY_C = "#9C78F5";
+const teamHash = (team, league) => `#/equipo/${encodeURIComponent(league)}/${encodeURIComponent(team)}`;
+const shortLeague = (l) => l.replace(" 15/16", "");
+const resClass = (gf, ga) => (gf > ga ? "w" : gf === ga ? "d" : "l");
+
+async function loadTable() {
+  const sel = $("#tb-league");
+  if (!sel.options.length) {
+    state.meta.leagues.forEach((l) => sel.add(new Option(l, l)));
+    sel.addEventListener("change", loadTable);
+  }
+  const league = sel.value;
+  const rows = await api(`/api/clasificacion?liga=${encodeURIComponent(league)}`);
+  const maxDiff = d3.max(rows, (r) => Math.abs(r.pts - r.xpts)) || 1;
+  $("#tb-body").innerHTML = rows.map((r) => {
+    const d = r.pts - r.xpts, w = Math.abs(d) / maxDiff * 50;
+    const bar = d >= 0 ? `left:50%;width:${w}%;background:${C.accent}` : `left:${50 - w}%;width:${w}%;background:#C2410C`;
+    return `<tr data-team="${escapeHtml(r.team)}">
+      <td class="muted">${r.pos}</td><td><b>${escapeHtml(r.team)}</b></td><td class="num">${r.pj}</td><td class="num"><b>${r.pts}</b></td>
+      <td class="num">${r.gf}</td><td class="num">${r.ga}</td><td class="num">${fmt(r.xg)}</td><td class="num">${fmt(r.xga)}</td>
+      <td class="num">${fmt(r.xpts)} <span class="muted">(${r.xpos}º)</span></td>
+      <td><div class="diff"><div class="bar"><div style="${bar}"></div></div>${d >= 0 ? "+" : ""}${fmt(d)}</div></td>
+      <td class="num">${fmt(r.possession)} %</td></tr>`;
+  }).join("");
+  document.querySelectorAll("#tb-body tr").forEach((tr) =>
+    tr.addEventListener("click", () => { location.hash = teamHash(tr.dataset.team, league); }));
+}
+
+async function loadTeam(team, league) {
+  const t = await api(`/api/equipo?nombre=${encodeURIComponent(team)}&liga=${encodeURIComponent(league)}`);
+  document.title = `${t.team} · Football Analytics`;
+  $("#t-name").textContent = t.team;
+  $("#t-meta").textContent = `${t.competition} · ${t.table.pos}º de ${t.n_teams} · ${t.table.pts} puntos (${t.table.gf}-${t.table.ga})`;
+  const k = t.table;
+  const kpis = [
+    [`${k.pts}`, "Puntos reales"], [fmt(k.xpts), `Puntos esperados (${k.xpos}º)`],
+    [fmt(k.xg / k.pj, 2), "xG por partido"], [fmt(k.xga / k.pj, 2), "xG en contra / partido"],
+    [`${fmt(k.possession, 0)} %`, "Posesión"],
+  ];
+  $("#t-kpis").innerHTML = kpis.map(([v, l]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join("");
+  drawStyle(t.style);
+  drawLanes(t.entries);
+  drawTrend(t.games);
+  $("#t-games").innerHTML = t.games.map((g) => `<tr data-id="${g.match_id}">
+      <td class="muted">${g.week}</td><td>${escapeHtml(g.opponent)}</td><td class="muted">${g.venue === "Local" ? "(L)" : "(V)"}</td>
+      <td class="num"><span class="res ${resClass(g.gf, g.ga)}">${g.gf}-${g.ga}</span></td>
+      <td class="num">${fmt(g.xg_for, 2)}</td><td class="num">${fmt(g.xg_against, 2)}</td><td class="num">${fmt(g.xpts, 2)}</td></tr>`).join("");
+  document.querySelectorAll("#t-games tr").forEach((tr) =>
+    tr.addEventListener("click", () => { location.hash = `#/partido/${tr.dataset.id}`; }));
+  $("#t-squad").innerHTML = t.squad.map((p) => `<tr data-id="${p.player_id}">
+      <td><b>${escapeHtml(p.player)}</b></td><td class="muted">${escapeHtml(p.position)}</td>
+      <td class="num">${Math.round(p.minutes)}</td><td class="num">${p.goals}</td><td class="num">${fmt(p.npxg)}</td><td class="num">${fmt(p.xa)}</td></tr>`).join("");
+  document.querySelectorAll("#t-squad tr").forEach((tr) =>
+    tr.addEventListener("click", () => { location.hash = `#/jugador/${tr.dataset.id}`; }));
+}
+
+function drawStyle(style) {
+  const unit = (s, v) => (s.unit === "%" ? `${fmt(v, 1)} %` : s.unit === "yd" ? `${fmt(v, 1)} yd` : fmt(v, 2));
+  $("#t-style").innerHTML = style.map((s) => `
+    <div class="sb-row" data-tip="${escapeHtml(s.label)}">
+      <span>${escapeHtml(s.label)}${s.lower_is_better ? ' <span class="muted">↓</span>' : ""}</span>
+      <div class="sb-track"><div class="fill" style="width:${s.percentile}%;opacity:${0.35 + 0.65 * s.percentile / 100}"></div>
+        <div class="avg" style="left:50%"></div></div>
+      <span class="sb-val">${unit(s, s.value)}<small>media ${unit(s, s.league_avg)}</small></span>
+    </div>`).join("");
+  document.querySelectorAll("#t-style .sb-row").forEach((el, i) => {
+    const s = style[i];
+    el.addEventListener("mousemove", (ev) => showTip(`<b>${s.label}</b>: percentil ${s.percentile}${s.lower_is_better ? "<br><span class='t-muted'>menos es mejor (más presión / menos ocasiones concedidas)</span>" : ""}`, ev));
+    el.addEventListener("mouseleave", hideTip);
+  });
+}
+
+function drawLanes(e) {
+  const { svg, px } = drawPitch("#t-lanes", { xMin: 60, k: 6 });
+  const total = e.left + e.centre + e.right || 1;
+  const lanes = [["left", 0, 26.7], ["centre", 26.7, 53.3], ["right", 53.3, 80]];
+  lanes.forEach(([key, y0, y1]) => {
+    const pct = e[key] / total, [x0, top] = px(116, y0), [x1, bottom] = px(80, y1);
+    svg.append("rect").attr("x", x0 + 3).attr("y", top).attr("width", x1 - x0 - 6).attr("height", bottom - top)
+      .attr("rx", 6).attr("fill", C.accent).attr("fill-opacity", 0.1 + 0.7 * pct);
+    const [cx] = px(98, (y0 + y1) / 2);
+    svg.append("text").attr("x", cx).attr("y", (top + bottom) / 2).attr("text-anchor", "middle").attr("dominant-baseline", "central")
+      .attr("font-size", 26).attr("font-weight", 700).attr("fill", pct > 0.45 ? C.bg : C.text).text(`${Math.round(pct * 100)}%`);
+    const [, ay] = px(76, 0);   // flecha de entrada desde el centro del campo
+    svg.append("path").attr("d", `M${cx},${ay - 14} l-11,16 h22 z`).attr("fill", C.accent).attr("opacity", 0.35 + pct);
+  });
+  const [lx, ly] = px(80, 0);
+  svg.append("text").attr("x", lx + 6).attr("y", ly + 18).attr("fill", C.muted).attr("font-size", 12).text("Banda izq.");
+  const [rx] = px(80, 80);
+  svg.append("text").attr("x", rx - 6).attr("y", ly + 18).attr("text-anchor", "end").attr("fill", C.muted).attr("font-size", 12).text("Banda der.");
+}
+
+function drawTrend(games) {
+  const W = 1240, H = 230, m = { t: 14, r: 110, b: 28, l: 40 };
+  const roll = (key) => games.map((g, i) => d3.mean(games.slice(Math.max(0, i - 4), i + 1), (d) => d[key]));
+  const xf = roll("xg_for"), xa = roll("xg_against");
+  const svg = d3.select("#t-trend").html("").append("svg").attr("viewBox", `0 0 ${W} ${H}`);
+  const x = d3.scaleLinear().domain([1, games.length]).range([m.l, W - m.r]);
+  const y = d3.scaleLinear().domain([0, d3.max([...xf, ...xa]) * 1.15]).nice().range([H - m.b, m.t]);
+  svg.append("g").attr("transform", `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(10).tickFormat((d) => `J${d}`).tickSizeOuter(0))
+    .call((a) => a.selectAll("text").attr("fill", C.muted)).call((a) => a.selectAll("line,path").attr("stroke", C.line));
+  svg.append("g").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(-(W - m.l - m.r)))
+    .call((a) => a.select(".domain").remove()).call((a) => a.selectAll("line").attr("stroke", C.line).attr("stroke-dasharray", "2 4"))
+    .call((a) => a.selectAll("text").attr("fill", C.muted));
+  // zona entre las dos curvas: verde si genera más de lo que concede
+  const area = d3.area().x((d, i) => x(i + 1)).y0((d, i) => y(xa[i])).y1((d, i) => y(xf[i])).curve(d3.curveMonotoneX);
+  svg.append("path").datum(games).attr("d", area).attr("fill", C.accent).attr("opacity", 0.08);
+  [[xf, C.accent, "xG a favor"], [xa, "#9C78F5", "xG en contra"]].forEach(([vals, col, lab]) => {
+    svg.append("path").datum(vals).attr("fill", "none").attr("stroke", col).attr("stroke-width", 2.2)
+      .attr("d", d3.line().x((d, i) => x(i + 1)).y((d) => y(d)).curve(d3.curveMonotoneX));
+    svg.append("text").attr("x", W - m.r + 8).attr("y", y(vals[vals.length - 1])).attr("dominant-baseline", "middle")
+      .attr("fill", C.text).attr("font-size", 12.5).text(lab);
+  });
+  const rc = { w: "#86AE27", d: "#8C96AB", l: "#C2410C" };
+  svg.append("g").selectAll("circle").data(games).join("circle").attr("cx", (d, i) => x(i + 1)).attr("cy", H - m.b - 7).attr("r", 4.5)
+    .attr("fill", (d) => rc[resClass(d.gf, d.ga)]).style("cursor", "pointer")
+    .on("mousemove", (ev, d) => showTip(`<b>J${d.week}</b> vs ${escapeHtml(d.opponent)} (${d.venue})<br>${d.gf}-${d.ga} · xG ${fmt(d.xg_for, 2)} – ${fmt(d.xg_against, 2)}`, ev))
+    .on("mouseleave", hideTip).on("click", (ev, d) => { location.hash = `#/partido/${d.match_id}`; });
+}
+
+async function loadMatch(id) {
+  const m = await api(`/api/partidos/${id}`);
+  const H = m.home, A = m.away;
+  document.title = `${H.team} ${H.goals}-${A.goals} ${A.team} · Football Analytics`;
+  const pct = (v) => Math.round(v * 100);
+  $("#m-score").innerHTML = `
+    <div class="tm"><a class="link" href="${teamHash(H.team, m.competition)}">${escapeHtml(H.team)}</a><div class="xg">xG ${fmt(H.xg, 2)} · xPts ${fmt(H.xpts, 2)}</div></div>
+    <div class="sc">${H.goals} - ${A.goals}</div>
+    <div class="tm"><a class="link" href="${teamHash(A.team, m.competition)}">${escapeHtml(A.team)}</a><div class="xg">xG ${fmt(A.xg, 2)} · xPts ${fmt(A.xpts, 2)}</div></div>
+    <div class="prob" title="Probabilidades según la calidad de las ocasiones">
+      <div style="flex:${H.p_win};background:${HOME_C}">${pct(H.p_win)}%</div>
+      <div style="flex:${m.p_draw};background:#8C96AB">${pct(m.p_draw)}%</div>
+      <div style="flex:${A.p_win};background:${AWAY_C}">${pct(A.p_win)}%</div></div>
+    <div class="meta">Probabilidad de victoria local · empate · visitante según la calidad de las ocasiones ·
+      ${escapeHtml(m.competition)} · Jornada ${m.week} · ${m.date}${m.stadium ? " · " + escapeHtml(m.stadium) : ""}</div>`;
+  drawRace(m);
+  drawMatchShots(m);
+  drawMatchStats(m);
+  drawNetwork("#m-net-home", m.networks[H.team], H.team, HOME_C);
+  drawNetwork("#m-net-away", m.networks[A.team], A.team, AWAY_C);
+}
+
+function drawRace(m) {
+  const W = 620, H = 300, mg = { t: 14, r: 90, b: 30, l: 36 };
+  const svg = d3.select("#m-race").html("").append("svg").attr("viewBox", `0 0 ${W} ${H}`);
+  const end = Math.max(90, d3.max(m.shots, (s) => s.minute) || 90) + 2;
+  const series = [[m.home.team, HOME_C], [m.away.team, AWAY_C]].map(([team, col]) => {
+    let c = 0;
+    const pts = [{ minute: 0, xg: 0 }];
+    m.shots.filter((s) => s.team === team).forEach((s) => { c += s.xg_model; pts.push({ ...s, xg: c }); });
+    pts.push({ minute: end, xg: c });
+    return { team, col, pts };
+  });
+  const x = d3.scaleLinear().domain([0, end]).range([mg.l, W - mg.r]);
+  const y = d3.scaleLinear().domain([0, Math.max(1, d3.max(series, (s) => s.pts[s.pts.length - 1].xg)) * 1.12]).nice().range([H - mg.b, mg.t]);
+  svg.append("g").attr("transform", `translate(0,${H - mg.b})`).call(d3.axisBottom(x).tickValues([0, 15, 30, 45, 60, 75, 90]).tickFormat((d) => `${d}'`).tickSizeOuter(0))
+    .call((a) => a.selectAll("text").attr("fill", C.muted)).call((a) => a.selectAll("line,path").attr("stroke", C.line));
+  svg.append("g").attr("transform", `translate(${mg.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - mg.l - mg.r)))
+    .call((a) => a.select(".domain").remove()).call((a) => a.selectAll("line").attr("stroke", C.line).attr("stroke-dasharray", "2 4"))
+    .call((a) => a.selectAll("text").attr("fill", C.muted));
+  svg.append("line").attr("x1", x(45)).attr("x2", x(45)).attr("y1", mg.t).attr("y2", H - mg.b).attr("stroke", C.line).attr("stroke-dasharray", "4 4");
+  series.forEach((s) => {
+    svg.append("path").datum(s.pts).attr("fill", "none").attr("stroke", s.col).attr("stroke-width", 2.4)
+      .attr("d", d3.line().curve(d3.curveStepAfter).x((d) => x(d.minute)).y((d) => y(d.xg)));
+    const last = s.pts[s.pts.length - 1];
+    svg.append("text").attr("x", W - mg.r + 8).attr("y", y(last.xg)).attr("dominant-baseline", "middle").attr("fill", C.text)
+      .attr("font-size", 12.5).text(`${s.team.split(" ")[0]} ${fmt(last.xg, 2)}`);
+    svg.append("g").selectAll("circle").data(s.pts.filter((d) => d.is_goal)).join("circle")
+      .attr("cx", (d) => x(d.minute)).attr("cy", (d) => y(d.xg)).attr("r", 7).attr("fill", s.col).attr("stroke", C.bg).attr("stroke-width", 2)
+      .on("mousemove", (ev, d) => showTip(`<b>⚽ ${escapeHtml(d.player)}</b> · ${d.minute}'<br>xG del tiro ${fmt(d.xg_model, 2)}`, ev))
+      .on("mouseleave", hideTip);
+  });
+}
+
+function drawMatchShots(m) {
+  // campo completo: el local ataca hacia la derecha y el visitante hacia la izquierda
+  const P = drawFullPitch("#m-shots", 5);
+  P.svg.selectAll("text").filter(function () { return this.textContent === "Ataque →"; }).remove();
+  const r = (xg) => 3 + Math.sqrt(xg) * 20;
+  const pos = (s) => (s.team === m.home.team ? P.px(s.x, s.y) : P.px(120 - s.x, 80 - s.y));
+  P.svg.append("g").selectAll("circle").data([...m.shots].sort((a, b) => a.is_goal - b.is_goal)).join("circle")
+    .attr("cx", (s) => pos(s)[0]).attr("cy", (s) => pos(s)[1]).attr("r", (s) => r(s.xg_model))
+    .attr("fill", (s) => (s.is_goal ? (s.team === m.home.team ? HOME_C : AWAY_C) : "transparent"))
+    .attr("stroke", (s) => (s.team === m.home.team ? HOME_C : AWAY_C)).attr("stroke-width", 1.6)
+    .attr("fill-opacity", 0.95).style("cursor", "pointer")
+    .on("mousemove", (ev, s) => showTip(`<b>${escapeHtml(s.player)}</b> · ${s.minute}'<br>${OUTCOME[s.outcome] || s.outcome} · xG ${fmt(s.xg_model, 2)}
+      <br><span class="t-muted">${BODY[s.body_part] || s.body_part}${s.shot_type === "Penalty" ? " · penalti" : ""}</span>`, ev))
+    .on("mouseleave", hideTip);
+  $("#m-shots-sub").innerHTML = `Tamaño = xG · relleno = gol · <span style="color:${HOME_C}">● ${escapeHtml(m.home.team)} →</span> &nbsp; <span style="color:${AWAY_C}">← ${escapeHtml(m.away.team)} ●</span>`;
+}
+
+function drawMatchStats(m) {
+  const rows = [
+    ["xG", "xg", 2], ["Tiros", "shots", 0], ["Posesión (%)", "possession", 1], ["Pases", "passes", 0],
+    ["% de pase", "pass_pct", 1], ["Field tilt (%)", "field_tilt", 1], ["PPDA (menos = más presión)", "ppda", 1, true],
+    ["Verticalidad (%)", "directness", 1], ["Presiones", "pressures", 0], ["Centros", "crosses", 0],
+  ];
+  $("#m-stats").innerHTML = rows.map(([lab, key, d, lowerBetter]) => {
+    const a = m.home[key] ?? 0, b = m.away[key] ?? 0, tot = a + b || 1;
+    const better = lowerBetter ? (a < b ? "h" : "a") : (a > b ? "h" : "a");
+    return `<div class="ms-row"><span class="l" style="color:${better === "h" ? HOME_C : C.text}">${fmt(a, d)}</span>
+      <div class="ms-bar left"><div style="width:${a / tot * 100}%;background:${HOME_C}"></div></div>
+      <span class="lab">${lab}</span>
+      <div class="ms-bar"><div style="width:${b / tot * 100}%;background:${AWAY_C}"></div></div>
+      <span class="r" style="color:${better === "a" ? AWAY_C : C.text}">${fmt(b, d)}</span></div>`;
+  }).join("");
+}
+
+function drawNetwork(sel, net, team, col) {
+  const P = drawFullPitch(sel, 5);
+  const nodes = new Map(net.nodes.map((n) => [n.player_id, n]));
+  const edges = net.edges.filter((e) => e.n >= 3 && nodes.has(e.a) && nodes.has(e.b));
+  const maxN = d3.max(edges, (e) => e.n) || 1, maxT = d3.max(net.nodes, (n) => n.touches) || 1;
+  P.svg.append("g").selectAll("line").data(edges).join("line")
+    .attr("x1", (e) => P.px(nodes.get(e.a).x, nodes.get(e.a).y)[0]).attr("y1", (e) => P.px(nodes.get(e.a).x, nodes.get(e.a).y)[1])
+    .attr("x2", (e) => P.px(nodes.get(e.b).x, nodes.get(e.b).y)[0]).attr("y2", (e) => P.px(nodes.get(e.b).x, nodes.get(e.b).y)[1])
+    .attr("stroke", col).attr("stroke-linecap", "round")
+    .attr("stroke-width", (e) => 1 + 7 * (e.n / maxN)).attr("stroke-opacity", (e) => 0.2 + 0.6 * (e.n / maxN))
+    .on("mousemove", (ev, e) => showTip(`${escapeHtml(nodes.get(e.a).player)} ↔ ${escapeHtml(nodes.get(e.b).player)}<br><b>${e.n}</b> pases`, ev))
+    .on("mouseleave", hideTip);
+  const g = P.svg.append("g").selectAll("g").data(net.nodes).join("g")
+    .attr("transform", (n) => `translate(${P.px(n.x, n.y)})`).style("cursor", "pointer")
+    .on("click", (ev, n) => { location.hash = `#/jugador/${n.player_id}`; })
+    .on("mousemove", (ev, n) => showTip(`<b>${escapeHtml(n.player)}</b><br>${n.touches} pases y recepciones`, ev)).on("mouseleave", hideTip);
+  g.append("circle").attr("r", (n) => 9 + 9 * Math.sqrt(n.touches / maxT)).attr("fill", C.panel).attr("stroke", col).attr("stroke-width", 2.5);
+  g.append("text").attr("text-anchor", "middle").attr("dominant-baseline", "central").attr("fill", C.text)
+    .attr("font-size", 12).attr("font-weight", 700).text((n) => n.jersey ?? "");
+  const until = d3.min(net.nodes, (n) => n.until_minute);
+  d3.select(sel).insert("p", ":first-child").attr("class", "net-title")
+    .html(`<span style="color:${col}">●</span> ${escapeHtml(team)} <span class="muted" style="font-weight:400">· hasta el min ${until}</span>`);
+}
+
+// ======================================================================
+// COMPARADOR
+// ======================================================================
+const B_C = "#9C78F5";
+
+function makePicker(input, onPick) {
+  const list = input.parentElement.querySelector(".suggestions");
+  let res = [];
+  const run = debounce(async () => {
+    const q = input.value.trim();
+    if (!q) { list.hidden = true; return; }
+    res = await api(`/api/jugadores?q=${encodeURIComponent(q)}&limit=8`);
+    list.innerHTML = res.map((p, i) => `<li data-i="${i}"><span class="who">${escapeHtml(p.player)}</span>
+      <span class="where">${escapeHtml(p.team)} · ${escapeHtml(shortLeague(p.competition))}</span></li>`).join("") || `<li class="where">Sin resultados</li>`;
+    list.hidden = false;
+  }, 140);
+  input.addEventListener("input", run);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && res.length) { list.hidden = true; onPick(res[0]); } });
+  list.addEventListener("mousedown", (e) => {
+    const li = e.target.closest("li[data-i]");
+    if (li) { list.hidden = true; onPick(res[+li.dataset.i]); }
+  });
+  input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
+}
+makePicker($("#cmp-a"), (p) => { location.hash = `#/comparar/${p.player_id}/${cmp.b ?? ""}`; });
+makePicker($("#cmp-b"), (p) => { location.hash = `#/comparar/${cmp.a ?? ""}/${p.player_id}`; });
+$("#p-compare").addEventListener("click", () => { location.hash = `#/comparar/${state.player.player_id}/`; });
+
+const simLabel = (v) => (v >= 70 ? "perfiles muy parecidos" : v >= 40 ? "perfiles parecidos" : v >= 0 ? "perfiles algo distintos" : "perfiles opuestos");
+
+async function loadCompare() {
+  $("#cmp-result").hidden = !(cmp.a && cmp.b);
+  if (!cmp.a || !cmp.b) {
+    if (cmp.a) {
+      const p = await api(`/api/jugadores/${cmp.a}`);
+      $("#cmp-a").value = p.player; $("#cmp-b").value = ""; $("#cmp-b").focus();
+    }
+    return;
+  }
+  const r = await api(`/api/comparar?a=${cmp.a}&b=${cmp.b}`);
+  $("#cmp-a").value = r.a.player; $("#cmp-b").value = r.b.player;
+  document.title = `${r.a.player} vs ${r.b.player} · Football Analytics`;
+  const card = (p, side, wins) => `<div class="cmp-card ${side}"><h2><a class="link" href="#/jugador/${p.player_id}">${escapeHtml(p.player)}</a></h2>
+    <div class="muted">${escapeHtml(p.team)} · ${escapeHtml(shortLeague(p.competition))} · ${escapeHtml(p.position)} · ${p.minutes} min</div>
+    <div class="wins">Mejor en <b>${wins}</b> de ${r.metrics.length} métricas</div></div>`;
+  $("#cmp-head").innerHTML = card(r.a, "a", r.wins.a) +
+    `<div class="sim-badge"><b>${fmt(r.similarity, 0)}</b><span>parecido de perfil<br>(${simLabel(r.similarity)})</span></div>` + card(r.b, "b", r.wins.b);
+  $("#cmp-note").textContent = r.same_group
+    ? "Las 12 métricas de su posición · cada percentil es frente a jugadores de su misma liga y posición."
+    : `Posiciones distintas: se usan las métricas de ${r.a.position_group.toLowerCase()} (jugador A). Cada percentil sigue siendo frente a su propia posición, así que compáralo con cautela.`;
+  drawCompareRadar(r);
+  $("#cmp-table").innerHTML = r.metrics.map((m) => {
+    const fv = (v) => (m.unit === "%" ? `${fmt(v, 1)}%` : fmt(v, 2));
+    const aw = m.a_pct > m.b_pct, bw = m.b_pct > m.a_pct;
+    return `<div class="ct-row" title="${m.lower_is_better ? "menos es mejor" : ""}">
+      <span class="va ${aw ? "win" : "muted"}">${fv(m.a_value)}</span>
+      <div class="ct-bar left"><div style="width:${m.a_pct}%;background:${C.accent};opacity:${aw ? 1 : 0.45}"></div></div>
+      <span class="lab">${escapeHtml(m.label)}${m.lower_is_better ? " ↓" : ""}</span>
+      <div class="ct-bar"><div style="width:${m.b_pct}%;background:${B_C};opacity:${bw ? 1 : 0.45}"></div></div>
+      <span class="${bw ? "win" : "muted"}">${fv(m.b_value)}</span></div>`;
+  }).join("");
+}
+
+function drawCompareRadar(r) {
+  const W = 760, H = 600, cx = W / 2, cy = H / 2 + 4, R = 215, n = r.metrics.length;
+  const ang = (i) => (i / n) * 2 * Math.PI;
+  const pt = (i, p) => [cx + Math.sin(ang(i)) * R * p / 100, cy - Math.cos(ang(i)) * R * p / 100];
+  const svg = d3.select("#cmp-radar").html("").append("svg").attr("viewBox", `0 0 ${W} ${H}`);
+  [25, 50, 75, 100].forEach((p) => svg.append("polygon")
+    .attr("points", d3.range(n).map((i) => pt(i, p).join(",")).join(" "))
+    .attr("fill", "none").attr("stroke", C.line).attr("stroke-dasharray", p === 100 ? null : "3 4"));
+  d3.range(n).forEach((i) => {
+    const [x, y] = pt(i, 100);
+    svg.append("line").attr("x1", cx).attr("y1", cy).attr("x2", x).attr("y2", y).attr("stroke", C.line);
+    const [lx, ly] = pt(i, 118), s = Math.sin(ang(i));
+    const m = r.metrics[i];
+    svg.append("text").attr("x", lx).attr("y", ly).attr("dominant-baseline", "middle").attr("font-size", 13)
+      .attr("text-anchor", Math.abs(s) < 0.2 ? "middle" : s > 0 ? "start" : "end")
+      .attr("fill", GROUP_COLORS[m.group]).text(m.label);
+  });
+  [["a", C.accent], ["b", B_C]].forEach(([k, col]) => {
+    const pts = r.metrics.map((m, i) => pt(i, m[`${k}_pct`]));
+    svg.append("polygon").attr("points", pts.map((p) => p.join(",")).join(" "))
+      .attr("fill", col).attr("fill-opacity", 0.16).attr("stroke", col).attr("stroke-width", 2.4).attr("stroke-linejoin", "round");
+    svg.append("g").selectAll("circle").data(r.metrics).join("circle")
+      .attr("cx", (m, i) => pts[i][0]).attr("cy", (m, i) => pts[i][1]).attr("r", 5.5)
+      .attr("fill", col).attr("stroke", C.bg).attr("stroke-width", 2)
+      .on("mousemove", (ev, m) => showTip(`<b>${escapeHtml(r[k].player)}</b><br>${m.label}: ${m.unit === "%" ? fmt(m[`${k}_value`], 1) + " %" : fmt(m[`${k}_value`], 2) + " por 90"}
+        <br><span class="t-muted">Percentil ${m[`${k}_pct`]}</span>`, ev))
+      .on("mouseleave", hideTip);
+  });
+}
+
 // ---------- arranque ----------
 async function route() {
-  const m = location.hash.match(/#\/jugador\/(\d+)/);
-  if (m) { setView("player"); await loadPlayer(+m[1]); }
+  const h = location.hash;
+  let m;
+  if ((m = h.match(/#\/jugador\/(\d+)/))) { setView("player"); await loadPlayer(+m[1]); }
+  else if ((m = h.match(/#\/equipo\/([^/]+)\/(.+)/))) { setView("team"); await loadTeam(decodeURIComponent(m[2]), decodeURIComponent(m[1])); }
+  else if ((m = h.match(/#\/partido\/(\d+)/))) { setView("match"); await loadMatch(+m[1]); }
+  else if ((m = h.match(/#\/comparar\/(\d*)\/?(\d*)/))) {
+    setView("compare");
+    cmp.a = m[1] ? +m[1] : null; cmp.b = m[2] ? +m[2] : null;
+    await loadCompare();
+  }
+  scrollTo({ top: 0 });
 }
 window.addEventListener("hashchange", route);
 

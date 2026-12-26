@@ -10,6 +10,7 @@ from collections import defaultdict
 import pandas as pd
 
 from .minutes import minutes_played, primary_positions
+from .teams import pass_network_rows, team_match_rows
 from .xg.features import shot_features
 
 GOAL = (120.0, 40.0)
@@ -259,7 +260,9 @@ def match_tables(match_id: int, events: list[dict]) -> dict[str, list[dict]]:
                  for (p, k, gx, gy), n in grids.items()]
     for row in progressive:
         row["match_id"] = match_id
-    return {"players": player_rows, "shots": shot_rows, "grids": grid_rows, "progressive": progressive}
+    nodes, edges = pass_network_rows(match_id, events)
+    return {"players": player_rows, "shots": shot_rows, "grids": grid_rows, "progressive": progressive,
+            "team_match": team_match_rows(match_id, events), "network_nodes": nodes, "network_edges": edges}
 
 
 def aggregate_players(player_match: pd.DataFrame) -> pd.DataFrame:

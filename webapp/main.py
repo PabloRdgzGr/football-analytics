@@ -102,6 +102,46 @@ def progresivos(player_id: int, tipo: Literal["pass", "carry"] = "pass"):
     return data().progressive_actions(player_id, tipo)
 
 
+@app.get("/api/comparar", tags=["jugadores"])
+def comparar(a: int, b: int):
+    """Compara dos jugadores con las métricas de la posición del primero (percentiles en su liga y posición)."""
+    out = data().compare(a, b)
+    if out is None:
+        raise HTTPException(404, "Alguno de los dos jugadores no existe o no llega a 900 minutos")
+    return out
+
+
+@app.get("/api/equipos", tags=["equipos"])
+def equipos():
+    return data().teams_list()
+
+
+@app.get("/api/clasificacion", tags=["equipos"])
+def clasificacion(liga: str):
+    """Clasificación real junto a xG, xG en contra y puntos esperados (xPts)."""
+    if liga not in data().leagues:
+        raise HTTPException(404, f"Liga desconocida: {liga}")
+    return data().league_table(liga)
+
+
+@app.get("/api/equipo", tags=["equipos"])
+def equipo(nombre: str, liga: str):
+    """Estilo de juego, partidos, plantilla y percentiles frente a la liga."""
+    out = data().team(nombre, liga)
+    if out is None:
+        raise HTTPException(404, f"No encuentro a '{nombre}' en {liga}")
+    return out
+
+
+@app.get("/api/partidos/{match_id}", tags=["partidos"])
+def partido(match_id: int):
+    """Resultado, xG, probabilidades, tiros y redes de pases de un partido."""
+    out = data().match(match_id)
+    if out is None:
+        raise HTTPException(404, f"No existe el partido {match_id}")
+    return out
+
+
 @app.get("/api/ranking", tags=["ranking"])
 def ranking(metrica: str = "goals_p90", liga: str | None = None, grupo: str | None = None,
             limit: int = Query(25, ge=1, le=100)):

@@ -60,3 +60,41 @@ def test_defender_gets_defensive_radar_and_heatmap(client):
     heat = client.get(f"/api/jugadores/{pid}/mapa-calor", params={"tipo": "defensive"}).json()
     assert heat["total"] > 0 and heat["thirds"][0] > heat["thirds"][2]   # defiende en su campo
     assert client.get(f"/api/jugadores/{pid}/progresivos", params={"tipo": "carry"}).status_code == 200
+
+
+def test_league_table_and_team(client):
+    table = client.get("/api/clasificacion", params={"liga": "Premier League 15/16"}).json()
+    assert table[0]["team"] == "Leicester City" and table[0]["pts"] == 81     # campeón real
+    assert len(table) == 20 and all(0 <= r["xpts"] <= 114 for r in table)
+    laliga = client.get("/api/clasificacion", params={"liga": "LaLiga 15/16"}).json()
+    assert laliga[0]["team"] == "Barcelona"
+    team = client.get("/api/equipo", params={"nombre": "Leicester City", "liga": "Premier League 15/16"}).json()
+    assert len(team["games"]) == 38 and team["style"]
+    assert client.get("/api/equipo", params={"nombre": "Nope", "liga": "LaLiga 15/16"}).status_code == 404
+
+
+def test_match_detail(client):
+    team = client.get("/api/equipo", params={"nombre": "Leicester City", "liga": "Premier League 15/16"}).json()
+    m = client.get(f"/api/partidos/{team['games'][0]['match_id']}").json()
+    assert (m["home"]["goals"], m["away"]["goals"]) == (4, 2)                 # Leicester 4-2 Sunderland, J1
+    assert abs(m["home"]["p_win"] + m["p_draw"] + m["away"]["p_win"] - 1) < 1e-6
+    assert len(m["networks"][m["home"]["team"]]["nodes"]) == 11
+
+
+def test_compare_players(client):
+    find = lambda q: client.get("/api/jugadores", params={"q": q}).json()[0]["player_id"]  # noqa: E731
+    r = client.get("/api/comparar", params={"a": find("kante"), "b": find("busquets")}).json()
+    assert len(r["metrics"]) == 12 and r["same_group"]
+    assert r["similarity"] < 0               # destructor vs. organizador: perfiles opuestos
+    assert r["wins"]["a"] + r["wins"]["b"] <= 12
+    same = client.get("/api/comparar", params={"a": find("kante"), "b": find("kante")}).json()
+    assert same["similarity"] > 99
+    assert client.get("/api/comparar", params={"a": 1, "b": 2}).status_code == 404
+
+
+def test_xg_explanation_adds_up(client):
+    r = client.post("/api/xg", json={"x": 112, "y": 40, "is_header": True, "assist_type": "cross"}).json()
+    e = r["explanation"]
+    assert abs(e["base"] + sum(s["delta"] for s in e["steps"]) - r["xg"]) < 1e-4
+    header = next(s for s in e["steps"] if s["feature"] == "is_header")
+    assert header["delta"] < 0                       # rematar de cabeza resta

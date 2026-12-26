@@ -201,3 +201,45 @@ def predict_xg(shots: pd.DataFrame, model: XGBClassifier, columns: list[str]) ->
     """xG propio para cualquier tabla de tiros (los penaltis reciben 0.76, valor medio histórico)."""
     pred = model.predict_proba(design_matrix(shots, columns))[:, 1]
     return np.where(shots["shot_type"] == "Penalty", 0.76, pred)
+
+
+# ---------------------------------------------------------------------------
+# Explicación de una predicción (valores SHAP exactos de XGBoost)
+# ---------------------------------------------------------------------------
+EXTRA_LABELS = {"gk_missing": "Portero no visible", "gk_closing_down": "Portero encima del tirador"}
+
+
+def _group_of(col: str) -> str:
+    for cat in CATEGORICAL:
+        if col.startswith(cat + "_"):
+            return cat
+    return col
+
+
+def explain_shot(model: XGBClassifier, X: pd.DataFrame, top: int = 6) -> dict:
+    """Descompone el xG de UN tiro en la aportación de cada variable.
+
+    XGBoost da valores SHAP exactos en escala log-odds (pred_contribs). Para
+    mostrarlos en "puntos de xG" se suman en orden de importancia sobre la
+    sigmoide: cada paso es lo que cambia la probabilidad al añadir esa variable,
+    así que las aportaciones suman exactamente xG − xG de un tiro medio.
+    """
+    import xgboost as xgb
+    contrib = model.get_booster().predict(xgb.DMatrix(X), pred_contribs=True)[0]
+    bias, values = float(contrib[-1]), contrib[:-1]
+    grouped: dict[str, float] = {}
+    for col, v in zip(X.columns, values):
+        g = _group_of(col)
+        grouped[g] = grouped.get(g, 0.0) + float(v)
+    order = sorted(grouped.items(), key=lambda kv: -abs(kv[1]))
+    sig = lambda z: 1 / (1 + np.exp(-z))  # noqa: E731
+    steps, z = [], bias
+    shown, rest = order[:top], order[top:]
+    for name, v in shown:
+        before = sig(z); z += v
+        steps.append({"feature": name, "label": FEATURE_LABELS_ES.get(name, EXTRA_LABELS.get(name, name)),
+                      "delta": float(sig(z) - before)})
+    if rest:
+        before = sig(z); z += sum(v for _, v in rest)
+        steps.append({"feature": "rest", "label": "Resto de variables", "delta": float(sig(z) - before)})
+    return {"base": float(sig(bias)), "xg": float(sig(z)), "steps": steps}

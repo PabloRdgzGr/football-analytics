@@ -9,6 +9,8 @@ Genera en data/processed/<slug>/:
     shots.parquet         (una fila por tiro)
     grids.parquet         (mapas de calor: toques y acciones defensivas por celda de 2 yardas)
     progressive.parquet   (pases y conducciones progresivas, con origen y destino)
+    team_match.parquet    (estilo de juego de cada equipo en cada partido: posesión, PPDA, field tilt…)
+    network_nodes/edges   (redes de pases: posición media de cada titular y pases entre ellos)
     players.parquet       (temporada agregada, por 90)
 """
 from __future__ import annotations
@@ -47,7 +49,8 @@ def build(slug: str, workers: int) -> None:
     ids = matches["match_id"].tolist()
     print(f"[{label}] {len(ids)} partidos")
 
-    tables = {"players": [], "shots": [], "grids": [], "progressive": []}
+    tables = {"players": [], "shots": [], "grids": [], "progressive": [],
+              "team_match": [], "network_nodes": [], "network_edges": []}
     t0 = time.time()
     for i, (mid, evs) in enumerate(data.iter_events(ids, workers=workers), 1):
         for name, rows in match_tables(mid, evs).items():
@@ -69,6 +72,9 @@ def build(slug: str, workers: int) -> None:
     grids.astype({"gx": "int8", "gy": "int8", "n": "int32"}).to_parquet(out / "grids.parquet", index=False)
     prog = pd.DataFrame(tables["progressive"]).round(1)
     prog.to_parquet(out / "progressive.parquet", index=False)
+    pd.DataFrame(tables["team_match"]).assign(competition=label).to_parquet(out / "team_match.parquet", index=False)
+    pd.DataFrame(tables["network_nodes"]).to_parquet(out / "network_nodes.parquet", index=False)
+    pd.DataFrame(tables["network_edges"]).to_parquet(out / "network_edges.parquet", index=False)
     aggregate_players(pm).to_parquet(out / "players.parquet", index=False)
     matches.to_parquet(out / "matches.parquet", index=False)
     print(f"  ✓ guardado en {out.relative_to(ROOT)}")

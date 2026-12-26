@@ -21,6 +21,8 @@
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-view="player">Jugadores</button>
+      <button class="tab" data-view="teams">Equipos</button>
+      <button class="tab" data-view="compare">Comparar</button>
       <button class="tab" data-view="ranking">Ranking</button>
       <button class="tab" data-view="xg">Simulador xG</button>
     </nav>
@@ -37,6 +39,7 @@
       <div class="player-head">
         <div>
           <h1 id="p-name">—</h1>
+          <button class="btn-ghost" id="p-compare">⇄ Comparar</button>
           <p id="p-meta" class="muted"></p>
         </div>
         <div class="kpis" id="p-kpis"></div>
@@ -107,6 +110,117 @@
       </div>
     </section>
 
+    <!-- ============ COMPARADOR ============ -->
+    <section id="view-compare" class="view" hidden>
+      <div class="card">
+        <div class="cmp-pickers">
+          <div class="cmp-pick a"><span class="dot"></span><input id="cmp-a" type="search" placeholder="Jugador A…" autocomplete="off"><ul class="suggestions" hidden></ul></div>
+          <span class="vs">vs</span>
+          <div class="cmp-pick b"><span class="dot"></span><input id="cmp-b" type="search" placeholder="Jugador B…" autocomplete="off"><ul class="suggestions" hidden></ul></div>
+        </div>
+        <p class="muted small" id="cmp-note">Elige dos jugadores. Se usan las 12 métricas de la posición del jugador A; cada percentil es frente a jugadores de su misma liga y posición.</p>
+      </div>
+      <div id="cmp-result" hidden>
+        <div class="cmp-head" id="cmp-head"></div>
+        <div class="grid">
+          <article class="card"><header class="card-head"><h2>Perfiles superpuestos</h2><p class="muted">Percentiles · pasa el ratón por un punto para ver el valor</p></header>
+            <div id="cmp-radar" class="chart"></div></article>
+          <article class="card"><header class="card-head"><h2>Métrica a métrica</h2><p class="muted">Valor y percentil · resaltado quien gana cada una</p></header>
+            <div id="cmp-table" class="cmp-table"></div></article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ EQUIPOS: CLASIFICACIÓN ============ -->
+    <section id="view-teams" class="view" hidden>
+      <div class="card">
+        <header class="card-head row">
+          <div>
+            <h2>Clasificación real vs. esperada</h2>
+            <p class="muted">xPts = puntos que "merecía" cada equipo según la calidad de sus ocasiones (modelo de xG propio) · clic en un equipo para ver su ficha</p>
+          </div>
+          <div class="filters"><select id="tb-league" aria-label="Liga"></select></div>
+        </header>
+        <table class="table">
+          <thead><tr><th>#</th><th>Equipo</th><th class="num">PJ</th><th class="num">Pts</th><th class="num">GF</th><th class="num">GC</th>
+            <th class="num">xG</th><th class="num">xGC</th><th class="num">xPts</th><th>Pts − xPts</th><th class="num">Posesión</th></tr></thead>
+          <tbody id="tb-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============ FICHA DE EQUIPO ============ -->
+    <section id="view-team" class="view" hidden>
+      <div class="player-head">
+        <div>
+          <h1 id="t-name">—</h1>
+          <p id="t-meta" class="muted"></p>
+        </div>
+        <div class="kpis" id="t-kpis"></div>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <header class="card-head">
+            <h2>Estilo de juego</h2>
+            <p class="muted" id="t-style-sub">Percentil frente a los equipos de su liga · la marca blanca es la media</p>
+          </header>
+          <div id="t-style" class="style-bars"></div>
+        </article>
+        <article class="card">
+          <header class="card-head">
+            <h2>Por dónde ataca</h2>
+            <p class="muted">Entradas en el último tercio (pases y conducciones) por carril · ataca hacia arriba</p>
+          </header>
+          <div id="t-lanes" class="chart"></div>
+        </article>
+      </div>
+      <article class="card">
+        <header class="card-head">
+          <h2>xG a favor y en contra, partido a partido</h2>
+          <p class="muted">Media móvil de 5 partidos · los puntos marcan el resultado (verde victoria, gris empate, rojo derrota)</p>
+        </header>
+        <div id="t-trend" class="chart"></div>
+      </article>
+      <div class="grid">
+        <article class="card">
+          <header class="card-head"><h2>Partidos</h2><p class="muted">Clic para ver el análisis del partido</p></header>
+          <div class="scroll"><table class="table compact"><thead><tr><th>J</th><th>Rival</th><th></th><th class="num">Res.</th>
+            <th class="num">xG</th><th class="num">xGC</th><th class="num">xPts</th></tr></thead><tbody id="t-games"></tbody></table></div>
+        </article>
+        <article class="card">
+          <header class="card-head"><h2>Plantilla</h2><p class="muted">Jugadores con ≥900 minutos · clic para ver su ficha</p></header>
+          <table class="table compact"><thead><tr><th>Jugador</th><th>Posición</th><th class="num">Min</th><th class="num">Goles</th>
+            <th class="num">xG</th><th class="num">xA</th></tr></thead><tbody id="t-squad"></tbody></table>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============ FICHA DE PARTIDO ============ -->
+    <section id="view-match" class="view" hidden>
+      <div class="card scoreboard" id="m-score"></div>
+      <div class="grid">
+        <article class="card">
+          <header class="card-head"><h2>Carrera de xG</h2><p class="muted">xG acumulado minuto a minuto · los círculos son goles</p></header>
+          <div id="m-race" class="chart"></div>
+        </article>
+        <article class="card">
+          <header class="card-head"><h2>Tiros</h2><p class="muted" id="m-shots-sub">Tamaño = xG · relleno = gol</p></header>
+          <div id="m-shots" class="chart"></div>
+        </article>
+      </div>
+      <article class="card">
+        <header class="card-head"><h2>Estadísticas</h2></header>
+        <div id="m-stats" class="match-stats"></div>
+      </article>
+      <article class="card">
+        <header class="card-head">
+          <h2>Redes de pases</h2>
+          <p class="muted">Posición media de cada titular hasta el primer cambio · grosor = nº de pases entre ellos (mínimo 3) · ataca hacia la derecha →</p>
+        </header>
+        <div class="grid two-nets"><div id="m-net-home" class="chart"></div><div id="m-net-away" class="chart"></div></div>
+      </article>
+    </section>
+
     <!-- ============ RANKING ============ -->
     <section id="view-ranking" class="view" hidden>
       <div class="card">
@@ -144,6 +258,11 @@
             <div id="xg-value" class="xg-value">—</div>
             <div class="xg-bar"><div id="xg-bar-fill"></div></div>
             <p id="xg-geo" class="muted"></p>
+          </div>
+          <div class="xg-explain">
+            <h3>¿Por qué este xG?</h3>
+            <p class="muted small">Aportación de cada variable (valores SHAP del modelo), partiendo del tiro medio de la base de datos</p>
+            <div id="xg-explain"></div>
           </div>
           <form id="xg-form" class="xg-form">
             <label>Defensores entre balón y portería <output id="o-cone">1</output>

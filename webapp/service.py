@@ -20,7 +20,8 @@ from scipy.ndimage import gaussian_filter
 from football_analytics.metrics import CELL, GRID_X, GRID_Y
 from football_analytics.percentiles import METRICS, TEMPLATES, add_percentiles, player_percentiles
 from football_analytics.similarity import similar_players
-from football_analytics.xg.model import GK_TYPICAL_DIST, design_matrix, load_xgboost, predict_xg
+from football_analytics.teams import expected_points
+from football_analytics.xg.model import GK_TYPICAL_DIST, design_matrix, explain_shot, load_xgboost, predict_xg
 from football_analytics.xg.plots import synthetic_shots
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,8 +71,16 @@ class DataService:
         m = matches[["match_id", "match_date", "home_team_home_team_name", "away_team_away_team_name"]]
         m.columns = ["match_id", "date", "home", "away"]
         shots = shots.merge(m, on="match_id", how="left")
+        self.matches = matches
+        self.team_match = pd.concat([pd.read_parquet(f.parent / "team_match.parquet") for f in files],
+                                    ignore_index=True)
+        self.net_nodes = pd.concat([pd.read_parquet(f.parent / "network_nodes.parquet") for f in files],
+                                   ignore_index=True)
+        self.net_edges = pd.concat([pd.read_parquet(f.parent / "network_edges.parquet") for f in files],
+                                   ignore_index=True)
         shots["opponent"] = np.where(shots["team"] == shots["home"], shots["away"], shots["home"])
         self.shots = shots
+        self._build_match_table()
 
     # ---------- consultas ----------
     @cached_property
@@ -254,8 +263,26 @@ class DataService:
             shot[k] = p[k]
         shot["assist_type"] = p["assist_type"]
 
-        xg = float(self.model.predict_proba(design_matrix(shot, self.columns))[:, 1][0])
+        X = design_matrix(shot, self.columns)
+        xg = float(self.model.predict_proba(X)[:, 1][0])
+        expl = explain_shot(self.model, X)
+        # texto del valor de cada variable para la explicación
+        ASSIST = {"none": "sin asistencia", "pass": "pase", "cross": "centro", "through_ball": "pase filtrado",
+                  "cutback": "pase atrás", "set_piece": "balón parado"}
+        shown_value = {
+            "distance": f"{dist:.1f} yd", "angle": f"{math.degrees(float(shot['angle'].iloc[0])):.0f}°",
+            "defenders_in_cone": str(p["defenders_in_cone"]), "defenders_within_3y": str(p["defenders_close"]),
+            "nearest_defender_dist": f"{float(shot['nearest_defender_dist'].iloc[0]):.1f} yd",
+            "gk_dist_to_goal": f"{gk:.1f} yd", "assist_type": ASSIST.get(p["assist_type"], p["assist_type"]),
+            "is_header": "sí" if p["is_header"] else "no", "first_time": "sí" if p["first_time"] else "no",
+            "one_on_one": "sí" if p["one_on_one"] else "no",
+            "gk_closing_down": "sí" if float(X["gk_closing_down"].iloc[0]) else "no",
+            "technique": "normal", "play_pattern": "jugada", "shot_type": "jugada abierta",
+        }
+        for st in expl["steps"]:
+            st["value"] = shown_value.get(st["feature"], "").replace(".", ",")
         return {
+            "explanation": expl,
             "xg": round(xg, 4),
             "distance": round(dist, 1),
             "angle_deg": round(math.degrees(float(shot["angle"].iloc[0])), 1),
@@ -271,6 +298,142 @@ class DataService:
             "close": float(s.loc[s["defenders_within_3y"] > 0, "nearest_defender_dist"].median()),
             "cone": float(s.loc[(s["defenders_within_3y"] == 0) & (s["defenders_in_cone"] > 0), "nearest_defender_dist"].median()),
             "free": float(s.loc[(s["defenders_within_3y"] == 0) & (s["defenders_in_cone"] == 0), "nearest_defender_dist"].median()),
+        }
+
+    # ------------------------------------------------------------------ comparador
+    def compare(self, a: int, b: int) -> dict | None:
+        """Dos jugadores con las 12 métricas de la posición del primero."""
+        ra, rb = self._row(a), self._row(b)
+        if ra is None or rb is None:
+            return None
+        tmpl = [(c, g) for c, g in TEMPLATES.get(ra["position_group"], TEMPLATES["Delanteros"])]
+        metrics = []
+        for col, group in tmpl:
+            label, lower = METRICS[col]
+            metrics.append({
+                "key": col, "label": label.replace("\n", " "), "group": group, "lower_is_better": lower,
+                "unit": "%" if col.endswith("_pct") else "por 90",
+                "a_value": round(float(ra[col]), 3), "a_pct": int(ra[f"{col}_pct"]),
+                "b_value": round(float(rb[col]), 3), "b_pct": int(rb[f"{col}_pct"]),
+            })
+        va = np.array([m["a_pct"] for m in metrics], float) - 50
+        vb = np.array([m["b_pct"] for m in metrics], float) - 50
+        sim = float(va @ vb / (np.linalg.norm(va) * np.linalg.norm(vb) + 1e-9) * 100)
+        info = lambda r: {"player_id": int(r["player_id"]), "player": r["player"], "team": r["team"],  # noqa: E731
+                          "competition": r["competition"], "position": position_es(r["position"]),
+                          "position_group": r["position_group"], "minutes": int(r["minutes"])}
+        return {"a": info(ra), "b": info(rb), "metrics": metrics, "similarity": round(sim, 1),
+                "same_group": ra["position_group"] == rb["position_group"],
+                "wins": {"a": sum(m["a_pct"] > m["b_pct"] for m in metrics),
+                         "b": sum(m["b_pct"] > m["a_pct"] for m in metrics)}}
+
+    # ------------------------------------------------------------------ equipos
+    STYLE = [  # (columna, etiqueta, menos_es_mejor, unidad)
+        ("possession", "Posesión", False, "%"), ("pass_pct", "% de pase", False, "%"),
+        ("ppda", "PPDA (presión)", True, ""), ("field_tilt", "Field tilt", False, "%"),
+        ("directness", "Verticalidad", False, "%"), ("def_line_height", "Altura defensiva", False, "yd"),
+        ("xg_for", "xG a favor / partido", False, ""), ("xg_against", "xG en contra / partido", True, ""),
+    ]
+
+    def _build_match_table(self) -> None:
+        """Una fila por equipo y partido: resultado, xG (modelo propio) y xPts."""
+        m = self.matches
+        # nombre de liga del pipeline ("LaLiga 15/16"), no el de StatsBomb ("La Liga")
+        league_of = dict(zip(self.team_match["match_id"], self.team_match["competition"]))
+        xg = self.shots.groupby(["match_id", "team"])["xg_model"].apply(list)
+        rows = []
+        for r in m.itertuples():
+            home, away = r.home_team_home_team_name, r.away_team_away_team_name
+            xh, xa = xg.get((r.match_id, home), []), xg.get((r.match_id, away), [])
+            pts_h, pts_a, pr = expected_points(xh, xa)
+            for team, opp, gf, ga, xgf, xga, xpts, venue, pwin in (
+                (home, away, r.home_score, r.away_score, sum(xh), sum(xa), pts_h, "Local", pr["win"]),
+                (away, home, r.away_score, r.home_score, sum(xa), sum(xh), pts_a, "Visitante", pr["loss"]),
+            ):
+                pts = 3 if gf > ga else 1 if gf == ga else 0
+                rows.append({"match_id": r.match_id, "competition": league_of[r.match_id], "date": r.match_date,
+                             "week": r.match_week, "team": team, "opponent": opp, "venue": venue,
+                             "gf": gf, "ga": ga, "xg_for": xgf, "xg_against": xga,
+                             "points": pts, "xpts": xpts, "p_win": pwin})
+        tm = pd.DataFrame(rows)
+        self.team_games = tm.merge(self.team_match.drop(columns=["opponent", "competition"]),
+                                   on=["match_id", "team"], how="left")
+
+    def league_table(self, league: str) -> list[dict]:
+        g = self.team_games[self.team_games["competition"] == league]
+        t = g.groupby("team").agg(pj=("match_id", "count"), pts=("points", "sum"), gf=("gf", "sum"),
+                                  ga=("ga", "sum"), xg=("xg_for", "sum"), xga=("xg_against", "sum"),
+                                  xpts=("xpts", "sum"), possession=("possession", "mean"), ppda=("ppda", "mean"))
+        t["dg"] = t["gf"] - t["ga"]
+        t = t.sort_values(["pts", "dg", "gf"], ascending=False).reset_index()
+        t["pos"] = range(1, len(t) + 1)
+        t["xpos"] = t["xpts"].rank(ascending=False, method="first").astype(int)
+        return _records(t.round(2))
+
+    def teams_list(self) -> list[dict]:
+        t = self.team_games[["team", "competition"]].drop_duplicates().sort_values(["competition", "team"])
+        return _records(t)
+
+    def team(self, team: str, league: str) -> dict | None:
+        g = self.team_games[(self.team_games["competition"] == league) & (self.team_games["team"] == team)]
+        if g.empty:
+            return None
+        lg = self.team_games[self.team_games["competition"] == league]
+        season = lg.groupby("team")[[c for c, *_ in self.STYLE]].mean()
+        style = []
+        for col, label, lower, unit in self.STYLE:
+            pct = season[col].rank(pct=True, ascending=not lower)[team] * 100
+            style.append({"key": col, "label": label, "value": round(float(season.loc[team, col]), 2),
+                          "unit": unit, "percentile": int(round(pct)), "lower_is_better": lower,
+                          "league_avg": round(float(season[col].mean()), 2)})
+        table = {r["team"]: r for r in self.league_table(league)}[team]
+        entries = g[["entries_left", "entries_centre", "entries_right"]].sum()
+        games = g.sort_values("date")[["match_id", "date", "week", "opponent", "venue", "gf", "ga",
+                                       "xg_for", "xg_against", "points", "xpts", "possession"]]
+        squad = self.pool[(self.pool["team"] == team) & (self.pool["competition"] == league)]
+        squad = squad.sort_values("minutes", ascending=False)[
+            ["player_id", "player", "position", "minutes", "goals", "npxg", "xa", "progressive_passes"]].copy()
+        squad["position"] = squad["position"].map(position_es)
+        n = len(lg["team"].unique())
+        return {
+            "team": team, "competition": league, "table": table, "n_teams": n, "style": style,
+            "entries": {"left": int(entries.iloc[0]), "centre": int(entries.iloc[1]), "right": int(entries.iloc[2])},
+            "games": _records(games.round(3)), "squad": _records(squad.head(14).round(2)),
+        }
+
+    def match(self, match_id: int) -> dict | None:
+        g = self.team_games[self.team_games["match_id"] == match_id]
+        if g.empty:
+            return None
+        home = g[g["venue"] == "Local"].iloc[0]
+        away = g[g["venue"] == "Visitante"].iloc[0]
+        meta = self.matches[self.matches["match_id"] == match_id].iloc[0]
+        stats_cols = ["possession", "pass_pct", "passes", "ppda", "field_tilt", "directness",
+                      "def_line_height", "pressures", "crosses"]
+        sh = self.shots[self.shots["match_id"] == match_id].sort_values(["period", "minute"])
+        shots = sh[["team", "player", "player_id", "period", "minute", "x", "y", "xg_model", "xg",
+                    "is_goal", "outcome", "body_part", "shot_type"]]
+        nets = {}
+        for side in (home, away):
+            nodes = self.net_nodes[(self.net_nodes["match_id"] == match_id) & (self.net_nodes["team"] == side["team"])]
+            e = self.net_edges[(self.net_edges["match_id"] == match_id) & (self.net_edges["team"] == side["team"])].copy()
+            # combinar A→B y B→A en una sola arista
+            e["a"], e["b"] = e[["passer", "recipient"]].min(axis=1), e[["passer", "recipient"]].max(axis=1)
+            e = e.groupby(["a", "b"], as_index=False)["n"].sum()
+            nets[side["team"]] = {"nodes": _records(nodes.drop(columns=["match_id", "team"])),
+                                  "edges": _records(e)}
+        side = lambda r: {  # noqa: E731
+            "team": r["team"], "goals": int(r["gf"]), "xg": round(float(r["xg_for"]), 2),
+            "xpts": round(float(r["xpts"]), 2), "p_win": round(float(r["p_win"]), 3),
+            "shots": int((sh["team"] == r["team"]).sum()),
+            **{c: (None if pd.isna(r[c]) else round(float(r[c]), 1)) for c in stats_cols},
+        }
+        return {
+            "match_id": int(match_id), "competition": home["competition"], "date": home["date"],
+            "week": int(home["week"]), "stadium": meta.get("stadium_name"),
+            "home": side(home), "away": side(away),
+            "p_draw": round(1 - float(home["p_win"]) - float(away["p_win"]), 3),
+            "shots": _records(shots.round(3)), "networks": nets,
         }
 
     @staticmethod

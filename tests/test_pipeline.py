@@ -107,3 +107,12 @@ def test_position_templates_have_12_metrics():
     for group, tmpl in TEMPLATES.items():
         assert len(tmpl) == 12, group
         assert all(col in METRICS for col, _ in tmpl)
+
+
+def test_expected_points():
+    from football_analytics.teams import expected_points, goals_distribution
+    assert goals_distribution([0.5, 0.5]).tolist() == [0.25, 0.5, 0.25]
+    a, b, probs = expected_points([], [])            # sin tiros: empate seguro
+    assert (a, b) == (1, 1) and probs["draw"] == 1
+    a, b, _ = expected_points([0.9, 0.9], [0.05])
+    assert a > 2.4 and b < 0.3
