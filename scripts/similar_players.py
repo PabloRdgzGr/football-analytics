@@ -44,7 +44,7 @@ def main() -> None:
     print(f"\nMás parecidos a {target['player']} ({target['team']}, {target['competition']}):\n")
     out = similar_players(pool, target["player_id"], args.n)
     out["minutes"] = out["minutes"].round().astype(int)
-    print(out.to_string())
+    print(out.drop(columns="player_id").to_string())
 
 
 if __name__ == "__main__":

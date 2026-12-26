@@ -5,6 +5,7 @@ Coordenadas StatsBomb: campo de 120 x 80, ataque siempre hacia x = 120.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 
 import pandas as pd
@@ -38,6 +39,11 @@ COUNT_METRICS = [
     # defensa
     "pressures", "high_pressures", "recoveries", "tackles_won", "interceptions", "clearances",
     "blocks", "aerials_won", "aerials_lost", "dribbled_past", "fouls",
+    # contexto (perfil por posición)
+    "np_shots", "np_sot", "box_receptions", "dribbles_attempted",
+    "passes_attempted_up", "passes_completed_up", "turnovers_own_half",
+    "counterpressures", "counterpress_recoveries", "pressure_regains", "pressures_opp_half",
+    "tackle_duels", "errors", "def_actions", "def_x_sum",
     # porteros (las paradas y goles encajados se calculan desde la tabla de tiros)
     "gk_claims", "gk_sweeper",
 ]
@@ -117,23 +123,97 @@ def _cell(loc) -> tuple[int, int]:
     return gx, gy
 
 
+ON_TARGET = {"Goal", "Saved", "Saved to Post"}
+RECOVERY_WINDOW = 5.0    # segundos: "tras pérdida" y "presión que recupera" (estándar de StatsBomb)
+
+
+def _secs(ev: dict) -> float:
+    """Segundos desde el inicio del periodo (el timestamp de StatsBomb se reinicia en cada parte)."""
+    h, m, s = ev.get("timestamp", "00:00:00").split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+_WON = {"Won", "Success", "Success In Play", "Success Out"}
+
+
+def _controls(ev: dict) -> bool:
+    """¿El equipo del evento tiene el balón controlado en ese momento?"""
+    n = ev["type"]["name"]
+    if n in ("Pass", "Carry", "Shot", "Dribble"):
+        return True
+    if n == "Ball Receipt*":
+        return "ball_receipt" not in ev                      # recepción fallida = no controla
+    if n == "Ball Recovery":
+        return not ev.get("ball_recovery", {}).get("recovery_failure")
+    if n == "Interception":
+        return ev["interception"]["outcome"]["name"] in _WON
+    if n == "Duel":
+        d = ev["duel"]
+        return d.get("type", {}).get("name") == "Tackle" and d.get("outcome", {}).get("name") in _WON
+    return False
+
+
+class _Control:
+    """Línea de tiempo de quién controla el balón (acción a acción).
+
+    Sirve para dos métricas de contexto:
+    - presión que recupera: tras la presión, su equipo controla el balón en ≤5 s;
+    - recuperación tras pérdida: el equipo recupera ≤5 s después de haberlo perdido.
+    Se usa el control acción a acción y no la "posesión" de StatsBomb, que solo cambia
+    cuando el rival se asienta con el balón y se dejaba fuera muchas recuperaciones.
+    """
+
+    def __init__(self, events: list[dict]):
+        self.idx, self.team, self.period, self.t = [], [], [], []
+        for i, ev in enumerate(events):
+            if ev.get("team", {}).get("id") is not None and _controls(ev):
+                self.idx.append(i)
+                self.team.append(ev["team"]["id"])
+                self.period.append(ev.get("period", 1))
+                self.t.append(_secs(ev))
+
+    def regained_after(self, i: int, ev: dict, team_id: int) -> bool:
+        period, t = ev.get("period", 1), _secs(ev)
+        for k in range(bisect_right(self.idx, i), len(self.idx)):
+            if self.period[k] != period or self.t[k] - t > RECOVERY_WINDOW:
+                return False
+            if self.team[k] == team_id:
+                return True
+        return False
+
+    def after_loss(self, i: int, ev: dict, team_id: int) -> bool:
+        k = bisect_left(self.idx, i) - 1                      # último control ANTES de esta acción
+        if k < 0 or self.team[k] == team_id:
+            return False                                       # ya lo tenía su equipo: no es recuperar
+        rival = self.team[k]
+        while k > 0 and self.team[k - 1] == rival:             # inicio de la racha del rival = la pérdida
+            k -= 1
+        if k == 0 or self.team[k - 1] != team_id:
+            return False
+        return self.period[k] == ev.get("period", 1) and 0 <= _secs(ev) - self.t[k] <= RECOVERY_WINDOW
+
+
 def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:
     """Recorre los eventos de un partido.
 
     Devuelve (métricas por jugador, rejillas por jugador, acciones progresivas).
     """
+    poss = _Control(events)
     stats: dict[int, dict] = defaultdict(lambda: defaultdict(float))
     grids: dict[tuple, int] = defaultdict(int)       # (player, tipo, gx, gy) -> n
     progressive: list[dict] = []                     # flechas de pases/conducciones progresivas
     shot_xg = {ev["id"]: ev["shot"].get("statsbomb_xg", 0.0)
                for ev in events if ev["type"]["name"] == "Shot"}
 
-    for ev in events:
+    for i, ev in enumerate(events):
         if "player" not in ev:
             continue
         pid, etype, s = ev["player"]["id"], ev["type"]["name"], stats[ev["player"]["id"]]
         loc = ev.get("location")
         failed_receipt = etype == "Ball Receipt*" and "ball_receipt" in ev
+        team_id = ev.get("team", {}).get("id")
+        if etype == "Ball Receipt*" and not failed_receipt and _in_box(loc):
+            s["box_receptions"] += 1
 
         # saques de centro y su recepción: crearían un falso foco en el círculo central
         kick_off = (ev.get("play_pattern", {}).get("name") == "From Kick Off" and loc
@@ -151,6 +231,8 @@ def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:
             shot = ev["shot"]
             s["shots"] += 1
             if shot.get("type", {}).get("name") != "Penalty":
+                s["np_shots"] += 1
+                s["np_sot"] += shot["outcome"]["name"] in ON_TARGET
                 s["npxg"] += shot.get("statsbomb_xg", 0.0)
                 s["goals"] += shot["outcome"]["name"] == "Goal"
             s["aerials_won"] += bool(shot.get("aerial_won"))
@@ -165,9 +247,12 @@ def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:
                 continue
             s["passes_attempted"] += 1
             s["crosses_attempted"] += bool(p.get("cross"))
+            under = bool(ev.get("under_pressure"))
+            s["passes_attempted_up"] += under
             if not _completed(p):
                 continue
             s["passes_completed"] += 1
+            s["passes_completed_up"] += under
             (x0, y0), (x1, y1) = loc[:2], p["end_location"][:2]
             if _is_progressive(ev):
                 s["progressive_passes"] += 1
@@ -185,33 +270,48 @@ def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:
                 s["progressive_carries"] += 1
                 (x0, y0), (x1, y1) = loc[:2], ev["carry"]["end_location"][:2]
                 progressive.append({"player_id": pid, "kind": "carry", "x": x0, "y": y0, "end_x": x1, "end_y": y1})
-        elif etype == "Dribble" and ev["dribble"]["outcome"]["name"] == "Complete":
-            s["dribbles"] += 1
+        elif etype == "Dribble":
+            s["dribbles_attempted"] += 1
+            s["dribbles"] += ev["dribble"]["outcome"]["name"] == "Complete"
         elif etype == "Pressure":
             s["pressures"] += 1
             s["high_pressures"] += loc[0] >= 80
+            s["pressures_opp_half"] += loc[0] >= 60
+            s["counterpressures"] += bool(ev.get("counterpress"))
+            s["pressure_regains"] += poss.regained_after(i, ev, team_id)
         elif etype == "Ball Recovery" and not ev.get("ball_recovery", {}).get("recovery_failure"):
             s["recoveries"] += 1
+            _defensive_action(s, loc, poss.after_loss(i, ev, team_id))
         elif etype == "Interception" and ev["interception"]["outcome"]["name"] in ("Won", "Success In Play", "Success Out"):
             s["interceptions"] += 1
+            _defensive_action(s, loc, poss.after_loss(i, ev, team_id))
         elif etype == "Duel":
             d = ev["duel"]
             dtype, outcome = d.get("type", {}).get("name"), d.get("outcome", {}).get("name")
             if dtype == "Aerial Lost":
                 s["aerials_lost"] += 1
-            elif dtype == "Tackle" and outcome in ("Won", "Success", "Success In Play", "Success Out"):
-                s["tackles_won"] += 1
-                grids[(pid, "defensive", *_cell(loc))] += 1
+            elif dtype == "Tackle":
+                s["tackle_duels"] += 1
+                if outcome in ("Won", "Success", "Success In Play", "Success Out"):
+                    s["tackles_won"] += 1
+                    grids[(pid, "defensive", *_cell(loc))] += 1
+                    _defensive_action(s, loc, poss.after_loss(i, ev, team_id))
         elif etype == "Block":
             s["blocks"] += 1
+            _defensive_action(s, loc, False)
         elif etype == "Clearance":
             s["clearances"] += 1
+            _defensive_action(s, loc, False)
             s["aerials_won"] += bool(ev.get("clearance", {}).get("aerial_won"))
         elif etype == "Miscontrol":
             s["turnovers"] += 1
+            s["turnovers_own_half"] += bool(loc) and loc[0] < 60
             s["aerials_won"] += bool(ev.get("miscontrol", {}).get("aerial_won"))
         elif etype == "Dispossessed":
             s["turnovers"] += 1
+            s["turnovers_own_half"] += bool(loc) and loc[0] < 60
+        elif etype == "Error":
+            s["errors"] += 1
         elif etype == "Dribbled Past":
             s["dribbled_past"] += 1
         elif etype == "Foul Committed":
@@ -221,6 +321,15 @@ def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:
             s["gk_claims"] += gtype in ("Collected", "Punch")      # centros atrapados o despejados de puños
             s["gk_sweeper"] += gtype == "Keeper Sweeper"           # salidas como líbero
     return stats, grids, progressive
+
+
+def _defensive_action(s: dict, loc, after_loss: bool) -> None:
+    """Acción defensiva con balón (entrada, intercepción, recuperación, bloqueo, despeje):
+    suma su altura para la "altura media" y cuenta si llega justo tras perder el balón."""
+    if loc:
+        s["def_actions"] += 1
+        s["def_x_sum"] += loc[0]
+    s["counterpress_recoveries"] += after_loss
 
 
 def match_tables(match_id: int, events: list[dict]) -> dict[str, list[dict]]:
@@ -265,6 +374,9 @@ def match_tables(match_id: int, events: list[dict]) -> dict[str, list[dict]]:
             "minute": ev["minute"],
             "x": ev["location"][0],
             "y": ev["location"][1],
+            # a qué punto de la portería va (solo tiros que llegan a la línea de gol)
+            "end_y": shot.get("end_location", [None, None])[1] if len(shot.get("end_location", [])) > 1 else None,
+            "end_z": shot["end_location"][2] if len(shot.get("end_location", [])) > 2 else None,
             "xg": shot.get("statsbomb_xg", 0.0),
             "outcome": shot["outcome"]["name"],
             "is_goal": shot["outcome"]["name"] == "Goal",
@@ -320,4 +432,25 @@ def aggregate_players(player_match: pd.DataFrame) -> pd.DataFrame:
     aerials = df["aerials_won"] + df["aerials_lost"]
     df["aerial_pct"] = (df["aerials_won"] / aerials.where(aerials > 0) * 100).fillna(0)
     df["cross_pct"] = (df["crosses"] / df["crosses_attempted"].where(df["crosses_attempted"] > 0) * 100).fillna(0)
+
+    df = df.copy()   # desfragmenta antes de añadir las columnas de ratios
+
+    def ratio(num, den, default=0.0):
+        return (df[num] / df[den].where(df[den] > 0) * 100).fillna(default)
+    df["pass_pct_up"] = ratio("passes_completed_up", "passes_attempted_up")
+    df["passes_attempted_calm"] = df["passes_attempted"] - df["passes_attempted_up"]
+    df["passes_completed_calm"] = df["passes_completed"] - df["passes_completed_up"]
+    df["pass_pct_calm"] = ratio("passes_completed_calm", "passes_attempted_calm")
+    df["pressure_regain_pct"] = ratio("pressure_regains", "pressures")
+    df["ground_duels"] = df["tackle_duels"] + df["dribbled_past"]       # duelos defensivos en el suelo
+    df["aerials_total"] = df["aerials_won"] + df["aerials_lost"]
+    df["ground_duel_pct"] = ratio("tackles_won", "ground_duels")
+    df["sot_pct"] = ratio("np_sot", "np_shots")
+    df["dribble_pct"] = ratio("dribbles", "dribbles_attempted")
+    df["counterpress_share"] = ratio("counterpressures", "pressures")
+    df["opp_half_pressure_share"] = ratio("pressures_opp_half", "pressures")
+    df["xg_per_shot"] = (df["npxg"] / df["np_shots"].where(df["np_shots"] > 0)).fillna(0)
+    df["goals_minus_xg"] = df["goals"] - df["npxg"]                     # goles ya son sin penalti
+    df["goals_minus_xg_p90"] = df["goals_minus_xg"] / df["minutes"] * 90
+    df["def_height"] = (df["def_x_sum"] / df["def_actions"].where(df["def_actions"] > 0)).fillna(0)
     return df.sort_values("minutes", ascending=False).reset_index(drop=True)

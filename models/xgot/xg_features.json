@@ -6,6 +6,8 @@
   "nearest_defender_dist",
   "gk_dist_to_goal",
   "teammates_in_cone",
+  "goal_y_off",
+  "goal_z",
   "gk_missing",
   "gk_closing_down",
   "is_header",

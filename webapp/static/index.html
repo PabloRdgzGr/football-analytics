@@ -34,8 +34,42 @@
   </header>
 
   <main>
+    <!-- ============ JUGADORES: ELEGIR POSICIÓN ============ -->
+    <section id="view-players" class="view" hidden>
+      <div class="role-intro">
+        <span class="eyebrow">Jugadores</span>
+        <h1>Elige una posición</h1>
+        <p class="muted">Cada posición se analiza con sus propias métricas, en contexto: por 90 minutos, ajustadas por posesión en lo defensivo y comparadas con jugadores de su mismo puesto.</p>
+      </div>
+      <div class="role-tiles" id="role-tiles"></div>
+    </section>
+
+    <!-- ============ JUGADORES: UNA POSICIÓN ============ -->
+    <section id="view-role" class="view" hidden>
+      <nav class="crumbs"><a href="#/jugadores">Jugadores</a><span>›</span><b id="role-crumb"></b></nav>
+      <div class="role-head">
+        <div>
+          <h1 id="role-title"></h1>
+          <p class="muted" id="role-desc"></p>
+        </div>
+        <div class="role-search">
+          <input id="role-q" type="search" placeholder="Busca un jugador…" autocomplete="off">
+          <select id="role-league" aria-label="Liga"><option value="">Todas las competiciones</option></select>
+          <ul class="suggestions" id="role-suggestions" hidden></ul>
+        </div>
+      </div>
+      <article class="card">
+        <header class="card-head">
+          <h2>Perfiles más completos</h2>
+          <p class="muted" id="role-featured-sub">Media de los percentiles de su radar · pulsa uno para ver su análisis</p>
+        </header>
+        <div class="featured" id="role-featured"></div>
+      </article>
+    </section>
+
     <!-- ============ FICHA DE JUGADOR ============ -->
-    <section id="view-player" class="view">
+    <section id="view-player" class="view" hidden>
+      <nav class="crumbs"><a href="#/jugadores">Jugadores</a><span>›</span><a id="p-crumb-role" href="#/jugadores"></a><span>›</span><b id="p-crumb-name"></b></nav>
       <div class="player-head">
         <div>
           <h1 id="p-name">—</h1>
@@ -79,6 +113,14 @@
         </article>
       </div>
 
+      <article class="card" id="card-context">
+        <header class="card-head">
+          <h2 id="ctx-title">Métricas en contexto</h2>
+          <p class="muted" id="ctx-sub"></p>
+        </header>
+        <div class="ctx-grid" id="ctx-cards"></div>
+      </article>
+
       <div class="grid">
         <article class="card" id="card-heat">
           <header class="card-head row">
@@ -119,7 +161,7 @@
           <span class="vs">vs</span>
           <div class="cmp-pick b"><span class="dot"></span><input id="cmp-b" type="search" placeholder="Jugador B…" autocomplete="off"><ul class="suggestions" hidden></ul></div>
         </div>
-        <p class="muted small" id="cmp-note">Elige dos jugadores. Se usan las 12 métricas de la posición del jugador A; cada percentil es frente a jugadores de su misma liga y posición.</p>
+        <p class="muted small" id="cmp-note">Elige dos jugadores. Se usan las 12 métricas de la posición del jugador A; cada percentil es frente a jugadores de su misma posición (las 4 ligas juntas, o la Euro y el Mundial juntos).</p>
       </div>
       <div id="cmp-result" hidden>
         <div class="cmp-head" id="cmp-head"></div>

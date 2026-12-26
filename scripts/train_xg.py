@@ -75,13 +75,16 @@ def main() -> None:
     # 3b) Modelo de xG a puerta (porteros): solo tiros entre los tres palos
     ot = on_target_shots(all_shots)
     tr_ot, te_ot = split_by_match(ot)
-    xgot_eval, xgot_cols = fit_final(tr_ot)
+    xgot_eval, xgot_cols = fit_final(tr_ot, placement=True)       # con la colocación del tiro
+    xgot_noplace, noplace_cols = fit_final(tr_ot)
+    p_np = xgot_noplace.predict_proba(design_matrix(te_ot, noplace_cols))[:, 1]
     p_ot = xgot_eval.predict_proba(design_matrix(te_ot, xgot_cols))[:, 1]
     base_rate = tr_ot["is_goal"].mean()
     print(f"\nxG a puerta ({len(ot):,} tiros a puerta, {ot['is_goal'].mean():.0%} gol): "
           f"log loss {scores(te_ot['is_goal'].to_numpy(), p_ot)['log_loss']:.4f} "
-          f"vs. {scores(te_ot['is_goal'].to_numpy(), np.full(len(te_ot), base_rate))['log_loss']:.4f} sin modelo")
-    xgot, xgot_cols = fit_final(ot)
+          f"vs. {scores(te_ot['is_goal'].to_numpy(), p_np)['log_loss']:.4f} sin la colocación "
+          f"y {scores(te_ot['is_goal'].to_numpy(), np.full(len(te_ot), base_rate))['log_loss']:.4f} sin modelo")
+    xgot, xgot_cols = fit_final(ot, placement=True)
     save_xgboost(xgot, xgot_cols, ROOT / "models" / "xgot", design_matrix(ot.sample(20, random_state=0), xgot_cols))
     print("✓ modelo de xG a puerta guardado en models/xgot/")
 

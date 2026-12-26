@@ -22,5 +22,5 @@ def similar_players(pool: pd.DataFrame, player_id: int, n: int = 10) -> pd.DataF
     b = cands[pct_cols].to_numpy(float) - 50
     sim = b @ a / (np.linalg.norm(b, axis=1) * np.linalg.norm(a) + 1e-9)
     cands["similarity"] = (sim * 100).round(1)
-    cols = ["player", "team", "competition", "position", "minutes", "similarity"]
+    cols = ["player_id", "player", "team", "competition", "position", "minutes", "similarity"]
     return cands.sort_values("similarity", ascending=False)[cols].head(n).reset_index(drop=True)

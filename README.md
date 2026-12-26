@@ -15,10 +15,10 @@ python run.py          # o F5 en VS Code → "Lanzar la web"
 
 Se abre sola en el navegador (`http://127.0.0.1:8000`):
 
-- **Jugadores:** buscador con autocompletado, **radar de percentiles adaptado a cada posición**, **mapas de calor** (toques y acciones defensivas) y flechas de pases y conducciones progresivas, mapa de tiros (xG propio o de StatsBomb en cada tiro), goles vs. xG acumulados durante la temporada, conclusión automática y jugadores similares de cualquier liga.
+- **Jugadores:** primero se elige posición (**Delantero, Medio, Defensa o Portero**) y cada una tiene su buscador, sus perfiles más completos y **métricas en contexto** (presiones que recuperan, recuperación tras pérdida, pase bajo presión, duelos, altura defensiva, calidad de remate…); en la ficha, **radar de percentiles adaptado a cada posición**, **mapas de calor** (toques y acciones defensivas) y flechas de pases y conducciones progresivas, mapa de tiros (xG propio o de StatsBomb en cada tiro), goles vs. xG acumulados durante la temporada, conclusión automática y jugadores similares de cualquier liga.
 - **Equipos:** clasificación real frente a la **esperada (xPts)**, ficha de cada equipo con su **estilo de juego** (posesión, PPDA, field tilt, verticalidad, altura defensiva), por dónde ataca, evolución del xG partido a partido, partidos y plantilla.
 - **Partidos:** marcador con probabilidades de victoria según las ocasiones, **carrera de xG** minuto a minuto, mapa de tiros de los dos equipos, estadísticas comparadas y **redes de pases**.
-- **Comparador:** dos jugadores cara a cara, con los radares superpuestos, quién gana cada métrica y un índice de parecido de perfil (por ejemplo, Kanté e Idrissa Gueye salen con un 84 de parecido, y Busquets y Kroos con un 76).
+- **Comparador:** dos jugadores cara a cara, con los radares superpuestos, quién gana cada métrica y un índice de parecido de perfil (por ejemplo, Kanté e Idrissa Gueye salen con un 81 de parecido, y Busquets y Kroos con un 73).
 - **Ranking:** los mejores por 90 minutos en cualquier métrica, filtrando por liga y posición.
 - **Simulador de xG:** colocas un tiro en el campo, ajustas defensores, portero y tipo de asistencia, y el modelo calcula al momento la probabilidad de gol **y explica por qué** (valores SHAP: cuánto suma o resta cada variable respecto al tiro medio).
 
@@ -60,7 +60,8 @@ La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs
 | `percentiles.py` | Plantillas de radar por posición y percentiles por grupo de referencia y posición, con ajuste por fiabilidad (empirical Bayes) y percentil de Hazen |
 | `similarity.py` | Jugadores similares (similitud del coseno sobre el perfil de percentiles) |
 | `insights.py` | Conclusión automática en lenguaje natural |
-| `goalkeepers.py` | Modelo de xG a puerta y goles evitados de cada portero |
+| `goalkeepers.py` | xG a puerta (con la colocación del tiro): goles evitados de los porteros y calidad de remate de los tiradores |
+| `profiles.py` | Los 4 roles de la pestaña Jugadores y las tarjetas de métricas en contexto de cada uno |
 | `teams.py` | Estilo de juego por partido (posesión, PPDA, field tilt…), redes de pases y puntos esperados (xPts) |
 | `xg/` | Modelo de xG propio: variables con freeze frames, entrenamiento, evaluación y gráficos |
 | `viz/` | Radar de percentiles, mapa de tiros e informe completo (tema oscuro) |
@@ -91,7 +92,26 @@ Resultado: los valores ≥99 pasan del 2,7 % al 1,1 % (el 1 % teórico) y no que
 
 **Ajuste por posesión.** Un defensa del Barça (68 % de posesión) defiende muchos menos minutos que uno de un equipo que no tiene el balón, así que sus entradas o intercepciones "en bruto" le penalizan. Las acciones defensivas de cada partido (entradas, intercepciones, recuperaciones, presiones, despejes y bloqueos) se reescalan como si el rival hubiera tenido el balón el 50 % del tiempo (`× 50 / posesión del rival`, acotado entre 0,6 y 1,6). Con el ajuste, Busquets pasa de 2,15 a 3,21 entradas por 90 (percentil 97), y Kanté, cuyo Leicester apenas tenía el balón, baja de 2,89 a 2,54. En la web van marcadas con *.
 
-**Porteros: goles evitados.** Un segundo modelo, de **xG a puerta**, estima la probabilidad de gol de cada tiro que va entre los tres palos (12.394 tiros; log loss 0,472 frente a 0,606 sin modelo). *Goles evitados = goles que debería haber encajado según ese modelo − goles encajados.* Oblak (+5,5 y 83 % de paradas) y Keylor Navas (+6,0) salen entre los mejores de 2015/16. Hay una limitación: StatsBomb Open Data no dice a qué parte de la portería va el tiro, así que no es un "post-shot xG" completo y los goles evitados son orientativos. La conclusión automática también cambia: en atacantes habla de definición frente al xG; en defensas y mediocentros, de sus dos puntos fuertes y su margen de mejora.
+### Jugadores por posición: métricas en contexto
+
+La pestaña **Jugadores** empieza eligiendo una posición: **Delantero, Medio, Defensa o Portero**. Cada una tiene su buscador, sus perfiles más completos y una página de jugador con su radar y unas **tarjetas temáticas** que responden a una pregunta concreta. Cada métrica muestra su valor (por 90 y ajustada por posesión en lo defensivo), su percentil frente a su posición, la media del grupo y, en los porcentajes, el detalle (p. ej. 280/327).
+
+| Rol | Tarjetas |
+|---|---|
+| **Delantero** | Finalización (goles − xG) · Calidad del tiro (xG por tiro, % a puerta, **calidad de remate = xGOT − xG**) · Presencia en el área · Creación y regate · Presión alta |
+| **Medio** | Progresión · **Bajo presión** (% de pase con y sin presión, pérdidas en campo propio) · Creación · Sin balón · Presión y tras pérdida |
+| **Defensa** | Duelos (aéreos y **en el suelo**) · Lectura del juego · **Recuperación tras pérdida** · Presión (con el **PPDA de su equipo** como contexto) · **Altura defensiva** · Salida de balón (centrales) o Aporte ofensivo (laterales) |
+| **Portero** | Paradas (goles evitados) · Salidas · Juego con el pie |
+
+Las métricas nuevas salen de los eventos de StatsBomb:
+
+- **Presiones que recuperan:** su equipo vuelve a tener el balón controlado en los 5 segundos siguientes a la presión (21,6 % de media). Se mira acción a acción, no la "posesión" de StatsBomb, que solo cambia cuando el rival se asienta con el balón y dejaba fuera la mitad de los casos.
+- **Recuperación tras pérdida:** entrada, intercepción o recuperación en los 5 segundos después de que su equipo pierda el balón. Kanté sale en el percentil 99.
+- **Pase bajo presión:** StatsBomb marca cada acción hecha con un rival encima. Busquets: 85,6 % bajo presión (percentil 96).
+- **Duelos defensivos en el suelo:** entradas ganadas / (entradas intentadas + veces regateado).
+- **Altura defensiva:** altura media de sus acciones defensivas con balón. Es una métrica de estilo (no es mejor ni peor) y se dibuja sobre un campo junto a la media de su posición.
+
+**Porteros: goles evitados.** Un segundo modelo, de **xG a puerta (xGOT)**, estima la probabilidad de gol de cada tiro que va entre los tres palos, sabiendo además **a qué punto de la portería va** (lado y altura del balón al cruzar la línea): un tiro pegado al palo vale más que uno al centro. Con 12.394 tiros a puerta, el log loss baja a 0,411, frente a 0,472 sin la colocación y 0,606 sin modelo. *Goles evitados = goles que debería haber encajado según ese modelo − goles encajados.* Handanović (+10,4), Keylor Navas (+7,3), Schmeichel (+7,0) y Oblak (+5,0, con un 83 % de paradas) salen entre los mejores de 2015/16. La conclusión automática también cambia: en atacantes habla de definición frente al xG; en defensas y mediocentros, de sus dos puntos fuertes y su margen de mejora.
 
 ![Ficha de un central: Virgil van Dijk](docs/img/web-defensa.png)
 
@@ -220,6 +240,9 @@ football-analytics/
 - [x] Fase 3: API REST (FastAPI) y web interactiva
 - [x] Ajuste por posesión de las métricas defensivas y radar de porteros (goles evitados)
 - [x] Euro 2024 y Mundial 2022, informe descargable y versión móvil
+- [x] Percentiles robustos (grupos grandes, empirical Bayes, Hazen)
+- [x] Jugadores por posición con métricas en contexto y xGOT con la colocación del tiro
+- [ ] xT (expected threat) de pases y conducciones
 - [ ] Despliegue público (demo online)
 - [ ] Módulos: Leverkusen invicto 23/24, evolución de Messi 2004–2021, rendimiento vs. valor de mercado
 

@@ -65,9 +65,21 @@ def meta():
             "version": _asset_version()}
 
 
+@app.get("/api/roles", tags=["jugadores"])
+def roles():
+    """Los cuatro roles de la pestaña Jugadores (delantero, medio, defensa, portero)."""
+    return data().roles()
+
+
+@app.get("/api/roles/{rol}/destacados", tags=["jugadores"])
+def destacados(rol: str, liga: str | None = None, limit: int = Query(12, ge=1, le=50)):
+    """Jugadores de un rol ordenados por la media de los percentiles de su radar."""
+    return data().featured(rol, liga, limit)
+
+
 @app.get("/api/jugadores", tags=["jugadores"])
-def buscar(q: str = "", liga: str | None = None, limit: int = Query(12, ge=1, le=50)):
-    return data().search(q, liga, limit)
+def buscar(q: str = "", liga: str | None = None, rol: str | None = None, limit: int = Query(12, ge=1, le=50)):
+    return data().search(q, liga, limit, rol)
 
 
 @app.get("/api/jugadores/{player_id}", tags=["jugadores"])
@@ -75,6 +87,15 @@ def ficha(player_id: int):
     out = data().player(player_id)
     if out is None:
         raise HTTPException(404, f"No hay ningún jugador {player_id} con minutos suficientes (900 en liga, 270 en torneos)")
+    return out
+
+
+@app.get("/api/jugadores/{player_id}/perfil", tags=["jugadores"])
+def perfil(player_id: int):
+    """Métricas en contexto según su rol: tarjetas con valor, percentil y media de su posición."""
+    out = data().profile(player_id)
+    if out is None:
+        raise HTTPException(404, f"No hay ningún jugador {player_id}")
     return out
 
 

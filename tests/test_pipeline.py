@@ -135,3 +135,42 @@ def test_expected_points():
     assert (a, b) == (1, 1) and probs["draw"] == 1
     a, b, _ = expected_points([0.9, 0.9], [0.05])
     assert a > 2.4 and b < 0.3
+
+
+def _ev(i, team, etype, t, possession=1, **extra):
+    ev = {"id": str(i), "index": i, "period": 1, "timestamp": f"00:00:{t:06.3f}", "minute": 0, "second": int(t),
+          "type": {"name": etype}, "team": {"id": team, "name": f"T{team}"}, "player": {"id": team * 100, "name": "x"},
+          "possession": possession, "possession_team": {"id": team}, "location": [60.0, 40.0]}
+    ev.update(extra)
+    return ev
+
+
+def test_pressure_regain_and_recovery_after_loss():
+    from football_analytics.metrics import match_player_stats
+    events = [
+        _ev(0, 1, "Pass", 1.0, pass_={}),                                   # equipo 1 tiene el balón
+        _ev(1, 2, "Ball Recovery", 2.0, possession=2),                      # lo pierde: recupera el 2
+        _ev(2, 1, "Pressure", 3.0, possession=2, counterpress=True),        # el 1 presiona al instante
+        _ev(3, 1, "Ball Recovery", 4.0, possession=3),                      # y recupera a los 2 s de perderlo
+        _ev(4, 2, "Pressure", 20.0, possession=3),                          # presión del 2 sin éxito
+    ]
+    for e in events:
+        if "pass_" in e:
+            e["pass"] = {"end_location": [70, 40]}
+            del e["pass_"]
+    stats, _, _ = match_player_stats(events)
+    s1, s2 = stats[100], stats[200]
+    assert s1["pressures"] == 1 and s1["counterpressures"] == 1 and s1["pressure_regains"] == 1
+    assert s1["counterpress_recoveries"] == 1
+    assert s2["pressures"] == 1 and s2["pressure_regains"] == 0
+    assert s2["counterpress_recoveries"] == 0      # el 2 no venía de perderlo
+
+
+def test_profiles_cover_every_group():
+    from football_analytics.percentiles import METRICS
+    from football_analytics.profiles import cards_for
+    for group in ["Delanteros", "Extremos", "Mediapuntas", "Centrocampistas", "Laterales", "Centrales", "Porteros"]:
+        cards = cards_for(group)
+        assert len(cards) >= 3
+        for _, _, cols in cards:
+            assert all(c in METRICS for c in cols), group

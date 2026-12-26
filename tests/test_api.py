@@ -123,3 +123,37 @@ def test_report_download(client):
     pid = client.get("/api/jugadores", params={"q": "vardy"}).json()[0]["player_id"]
     r = client.get(f"/api/jugadores/{pid}/informe.png")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+
+
+def test_roles_and_role_search(client):
+    roles = {r["key"]: r for r in client.get("/api/roles").json()}
+    assert set(roles) == {"delantero", "medio", "defensa", "portero"}
+    assert roles["defensa"]["groups"] == ["Centrales", "Laterales"]
+    # "pique" encuentra a Piqué antes que a jugadores del Olympique
+    assert client.get("/api/jugadores", params={"q": "pique"}).json()[0]["player"].startswith("Gerard Piqué")
+    # con rol, solo jugadores de esa posición
+    hits = client.get("/api/jugadores", params={"q": "marseille", "rol": "portero"}).json()
+    assert hits and all(h["position"] == "Portero" for h in hits)
+    feat = client.get("/api/roles/medio/destacados", params={"limit": 5}).json()
+    assert len(feat) == 5 and feat[0]["score"] >= feat[-1]["score"]
+
+
+def test_profile_cards_by_role(client):
+    kante = client.get("/api/jugadores", params={"q": "kante", "liga": "Premier League 15/16"}).json()[0]
+    pr = client.get(f"/api/jugadores/{kante['player_id']}/perfil").json()
+    assert pr["role"] == "medio" and [c["title"] for c in pr["cards"]][:2] == ["Progresión", "Bajo presión"]
+    metrics = {m["key"]: m for c in pr["cards"] for m in c["metrics"]}
+    assert metrics["pass_pct_up"]["unit"] == "%" and "/" in metrics["pass_pct_up"]["detail"]
+    assert metrics["counterpress_recoveries_p90"]["percentile"] >= 90      # Kanté: élite tras pérdida
+    assert pr["team_context"]["ppda"] > 0
+    pique = client.get("/api/jugadores", params={"q": "pique"}).json()[0]
+    pr = client.get(f"/api/jugadores/{pique['player_id']}/perfil").json()
+    assert "Salida de balón" in [c["title"] for c in pr["cards"]]          # central, no lateral
+    assert pr["def_height"] > 0
+
+
+def test_similar_players_are_unique(client):
+    pid = client.get("/api/jugadores", params={"q": "koulou"}).json()[0]["player_id"]
+    sims = client.get(f"/api/jugadores/{pid}/similares", params={"n": 10}).json()
+    ids = [s["player_id"] for s in sims]
+    assert len(ids) == len(set(ids)) and pid not in ids

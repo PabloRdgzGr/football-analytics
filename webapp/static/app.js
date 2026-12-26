@@ -43,7 +43,7 @@ function showTip(html, ev) {
 const hideTip = () => { tip.hidden = true; };
 
 // ---------- pestañas ----------
-const TAB_OF = { team: "teams", match: "teams" };
+const TAB_OF = { team: "teams", match: "teams", players: "player", role: "player" };
 const cmp = { a: null, b: null };   // vistas sin pestaña propia
 function setView(view) {
   const tab = TAB_OF[view] || view;
@@ -54,7 +54,10 @@ function setView(view) {
   if (view === "teams") loadTable();
   if (view === "compare" && !cmp.a) $("#cmp-a").focus();
 }
-document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => setView(t.dataset.view)));
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+  if (t.dataset.view === "player") location.hash = "#/jugadores";   // la pestaña abre el selector de posición
+  else setView(t.dataset.view);
+}));
 
 // ---------- buscador con autocompletado ----------
 const input = $("#search"), list = $("#suggestions"), leagueFilter = $("#league-filter");
@@ -98,15 +101,161 @@ function pick(id) {
   location.hash = `#/jugador/${id}`;
 }
 
+// ---------- jugadores: elegir posición ----------
+const ROLE_ZONE = {   // zona del campo que se resalta en cada tarjeta (x0, x1, y0, y1)
+  delantero: [80, 120, 0, 80], medio: [40, 80, 0, 80], defensa: [0, 40, 0, 80], portero: [0, 18, 18, 62],
+};
+function rolePitch(role) {
+  const [x0, x1, y0, y1] = ROLE_ZONE[role];
+  return `<svg viewBox="-2 -2 124 84" aria-hidden="true">
+    <rect x="0" y="0" width="120" height="80" rx="2" fill="${C.bg}" stroke="${C.line}"/>
+    <rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="${C.accent}" opacity=".22"/>
+    <g fill="none" stroke="${C.line}" stroke-width=".8">
+      <line x1="60" y1="0" x2="60" y2="80"/><circle cx="60" cy="40" r="10"/>
+      <rect x="0" y="18" width="18" height="44"/><rect x="102" y="18" width="18" height="44"/>
+      <rect x="0" y="30" width="6" height="20"/><rect x="114" y="30" width="6" height="20"/>
+    </g></svg>`;
+}
+
+async function loadRoles() {
+  state.roles = state.roles || await api("/api/roles");
+  $("#role-tiles").innerHTML = state.roles.map((r) => `
+    <button class="role-tile" data-role="${r.key}">
+      ${rolePitch(r.key)}
+      <h2>${escapeHtml(r.label)}</h2>
+      <p>${escapeHtml(r.description)}</p>
+      <span class="go"><span>${r.players.toLocaleString("es-ES")} jugadores · ${escapeHtml(r.groups.join(", ").toLowerCase())}</span><b>Ver →</b></span>
+    </button>`).join("");
+  document.querySelectorAll(".role-tile").forEach((b) =>
+    b.addEventListener("click", () => { location.hash = `#/jugadores/${b.dataset.role}`; }));
+}
+
+const roleUi = { role: null, results: [], idx: -1 };
+async function loadRole(role) {
+  state.roles = state.roles || await api("/api/roles");
+  const r = state.roles.find((x) => x.key === role);
+  if (!r) { location.hash = "#/jugadores"; return; }
+  roleUi.role = role;
+  document.title = `${r.label}s · Football Analytics`;
+  $("#role-crumb").textContent = r.label;
+  $("#role-title").textContent = r.label === "Medio" ? "Medios" : `${r.label}s`;
+  $("#role-desc").textContent = `${r.description} ${r.players.toLocaleString("es-ES")} jugadores (${r.groups.join(", ").toLowerCase()}).`;
+  $("#role-q").value = "";
+  $("#role-q").placeholder = `Busca un ${r.label.toLowerCase()}…`;
+  await loadFeatured();
+}
+async function loadFeatured() {
+  const lg = $("#role-league").value;
+  const rows = await api(`/api/roles/${roleUi.role}/destacados?limit=18&liga=${encodeURIComponent(lg)}`);
+  $("#role-featured").innerHTML = rows.map((p) => `
+    <div class="feat" data-id="${p.player_id}">
+      <span class="who">${escapeHtml(p.player)}</span>
+      <span class="score" style="color:${pctColor(p.score)}">${p.score}</span>
+      <span class="where">${escapeHtml(p.team)} · ${escapeHtml(p.position)} · ${escapeHtml(p.competition.replace(" 15/16", ""))}</span>
+    </div>`).join("") || `<p class="muted">Sin jugadores en esta competición.</p>`;
+  document.querySelectorAll("#role-featured .feat").forEach((el) =>
+    el.addEventListener("click", () => { location.hash = `#/jugador/${el.dataset.id}`; }));
+}
+$("#role-league").addEventListener("change", () => { loadFeatured(); roleSearch(); });
+const roleSearch = debounce(async () => {
+  const q = $("#role-q").value.trim(), ul = $("#role-suggestions");
+  if (!q) { ul.hidden = true; return; }
+  roleUi.results = await api(`/api/jugadores?q=${encodeURIComponent(q)}&rol=${roleUi.role}&liga=${encodeURIComponent($("#role-league").value)}&limit=10`);
+  roleUi.idx = -1;
+  ul.innerHTML = roleUi.results.length
+    ? roleUi.results.map((p, i) => `<li data-i="${i}"><span class="who">${escapeHtml(p.player)}</span>
+        <span class="where">${escapeHtml(p.team)} · ${escapeHtml(p.position)} · ${escapeHtml(p.competition.replace(" 15/16", ""))}</span></li>`).join("")
+    : `<li class="where">Ningún jugador de esta posición con ese nombre</li>`;
+  ul.hidden = false;
+}, 140);
+$("#role-q").addEventListener("input", roleSearch);
+$("#role-q").addEventListener("keydown", (e) => {
+  const ul = $("#role-suggestions"), items = [...ul.querySelectorAll("li[data-i]")];
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && items.length) {
+    e.preventDefault();
+    roleUi.idx = (roleUi.idx + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items.forEach((li, i) => li.classList.toggle("active", i === roleUi.idx));
+  } else if (e.key === "Enter" && roleUi.results.length) {
+    location.hash = `#/jugador/${roleUi.results[Math.max(roleUi.idx, 0)].player_id}`;
+  } else if (e.key === "Escape") { ul.hidden = true; }
+});
+$("#role-suggestions").addEventListener("mousedown", (e) => {
+  const li = e.target.closest("li[data-i]");
+  if (li) location.hash = `#/jugador/${roleUi.results[+li.dataset.i].player_id}`;
+});
+$("#role-q").addEventListener("blur", () => setTimeout(() => { $("#role-suggestions").hidden = true; }, 150));
+
+// ---------- métricas en contexto ----------
+// Color por percentil: élite / por encima / en la media / por debajo. Estilo = gris (no es mejor ni peor).
+function pctColor(p, style = false) {
+  if (style) return "#8C96AB";
+  return p >= 90 ? C.accent : p >= 65 ? "#86AE27" : p >= 35 ? "#5B6B8C" : "#C2410C";
+}
+const SIGNED = new Set(["goals_minus_xg_p90", "shot_placement_p90", "goals_prevented_p90"]);
+function ctxValue(m, v = m.value) {
+  if (v == null) return "–";
+  if (m.unit === "%") return `${fmt(v, 1)}<small>%</small>`;
+  if (m.unit === "yardas") return `${fmt(v, 1)}<small>yd</small>`;
+  const txt = fmt(v, 2);
+  return `${SIGNED.has(m.key) && v > 0 ? "+" : ""}${txt}<small>${m.unit}</small>`;
+}
+function heightPitch(h, avg) {
+  // campo visto de lado: su altura media (línea verde) frente a la media de su posición (discontinua)
+  const X = (x) => x * 2.5;
+  return `<svg viewBox="-4 -14 308 120" style="width:100%;height:auto;display:block">
+    <rect x="0" y="0" width="300" height="100" rx="3" fill="${C.bg}" stroke="${C.line}"/>
+    <g fill="none" stroke="${C.line}"><line x1="150" y1="0" x2="150" y2="100"/><circle cx="150" cy="50" r="15"/>
+      <rect x="0" y="22.5" width="45" height="55"/><rect x="255" y="22.5" width="45" height="55"/></g>
+    <rect x="0" y="0" width="${X(h)}" height="100" fill="${C.accent}" opacity=".08"/>
+    <line x1="${X(avg)}" y1="0" x2="${X(avg)}" y2="100" stroke="${C.muted}" stroke-dasharray="4 3" stroke-width="1.5"/>
+    <line x1="${X(h)}" y1="0" x2="${X(h)}" y2="100" stroke="${C.accent}" stroke-width="3"/>
+    <text x="${X(h)}" y="-4" fill="${C.accent}" font-size="11" text-anchor="middle">${fmt(h, 1)} yd</text>
+    <text x="4" y="94" fill="${C.muted}" font-size="10">su portería</text>
+    <text x="296" y="94" fill="${C.muted}" font-size="10" text-anchor="end">ataque →</text>
+  </svg>`;
+}
+function drawContext(pr, p) {
+  $("#ctx-title").textContent = `Métricas en contexto · ${pr.role_label}`;
+  $("#ctx-sub").textContent = `Frente a ${pr.pool_size} ${pr.position_group.toLowerCase()} de ${pr.reference} · `
+    + "la barra es su percentil (máx. 99) · * ajustada por posesión · ↓ menos es mejor";
+  const tc = pr.team_context;
+  $("#ctx-cards").innerHTML = pr.cards.map((c) => {
+    const rows = c.metrics.map((m) => `
+      <div class="ctx-row" title="${m.style ? "Métrica de estilo: describe cómo juega, no es mejor ni peor" : `Percentil ${m.percentile}: mejor que el ${m.percentile} % de su posición`}">
+        <span class="lab">${escapeHtml(m.label)}${m.lower_is_better ? " <small>↓</small>" : ""}</span>
+        <span class="val">${ctxValue(m)}</span>
+        <div class="bar"><div class="track"><div style="width:${Math.max(m.percentile, 2)}%;background:${pctColor(m.percentile, m.style)}"></div></div>
+          <span class="p">${m.style ? "estilo" : m.percentile}</span></div>
+        <span class="sub">media de su posición ${ctxValue({ ...m, unit: m.unit }, m.avg).replace(/<\/?small>/g, " ").trim()}${m.detail ? ` · ${m.detail}` : ""}</span>
+      </div>`).join("");
+    let extra = "";
+    if (c.metrics.some((m) => m.key === "def_height")) {
+      extra = heightPitch(pr.def_height, pr.def_height_avg) +
+        `<p class="q" style="margin:0">Altura media (en yardas desde su portería) de sus entradas, intercepciones, recuperaciones, bloqueos y despejes. La línea discontinua es la media de su posición.</p>`;
+    }
+    if (/Presi/.test(c.title) && tc.ppda != null) {
+      extra += `<div class="foot-note">Contexto de equipo: <b>${escapeHtml(tc.team)}</b> concede <b>${fmt(tc.ppda, 1)}</b> pases por acción defensiva (PPDA; mediana de la competición ${fmt(tc.ppda_league, 1)}, menos = presiona más) con un <b>${fmt(tc.possession, 0)} %</b> de posesión.</div>`;
+    }
+    return `<div class="ctx"><h3>${escapeHtml(c.title)}</h3><p class="q">${escapeHtml(c.question)}</p>${rows}${extra}</div>`;
+  }).join("") + `<div class="ctx-legend" style="grid-column:1/-1">
+      <span><i style="background:${C.accent}"></i>Élite (≥90)</span><span><i style="background:#86AE27"></i>Por encima (65–89)</span>
+      <span><i style="background:#5B6B8C"></i>En la media (35–64)</span><span><i style="background:#C2410C"></i>Por debajo (&lt;35)</span>
+      <span><i style="background:#8C96AB"></i>Estilo</span></div>`;
+}
+
 // ---------- ficha de jugador ----------
 async function loadPlayer(id) {
-  const [p, shots, similar] = await Promise.all([
+  const [p, shots, similar, profile] = await Promise.all([
     api(`/api/jugadores/${id}`), api(`/api/jugadores/${id}/tiros`), api(`/api/jugadores/${id}/similares?n=8`),
+    api(`/api/jugadores/${id}/perfil`),
   ]);
   state.player = p;
   state.shots = shots;
   document.title = `${p.player} · Football Analytics`;
   $("#p-name").textContent = p.player;
+  $("#p-crumb-role").textContent = profile.role_label;
+  $("#p-crumb-role").href = `#/jugadores/${profile.role}`;
+  $("#p-crumb-name").textContent = p.player;
   $("#p-meta").innerHTML = `<a class="link" href="${teamHash(p.team, p.competition)}">${escapeHtml(p.team)}</a> · ${escapeHtml(p.competition)} · ${escapeHtml(p.position)} · ${p.minutes.toLocaleString("es-ES")} min en ${p.matches} partidos`;
   const adjusted = p.percentiles.some((m) => m.metric.endsWith("*"));
   $("#radar-sub").textContent = `vs. ${p.pool_size} ${p.position_group.toLowerCase()} de ${p.reference} · mínimo ${p.min_minutes} min · valores por 90 · percentil ajustado por fiabilidad (máx. 99 = top 1 %)`
@@ -122,6 +271,7 @@ async function loadPlayer(id) {
   if (attacking) { topGrid.appendChild(shotCard); bottomGrid.prepend(heatCard); }
   else { topGrid.appendChild(heatCard); bottomGrid.prepend(shotCard); }
   drawRadar(p.percentiles);
+  drawContext(profile, p);
   drawShotMap();
   drawCumulative();
   drawSimilar(similar);
@@ -940,6 +1090,8 @@ async function route() {
   const h = location.hash;
   let m;
   if ((m = h.match(/#\/jugador\/(\d+)/))) { setView("player"); await loadPlayer(+m[1]); }
+  else if ((m = h.match(/#\/jugadores\/(\w+)/))) { setView("role"); await loadRole(m[1]); }
+  else if (h === "" || h === "#" || h.startsWith("#/jugadores")) { setView("players"); document.title = "Football Analytics"; await loadRoles(); }
   else if ((m = h.match(/#\/equipo\/([^/]+)\/(.+)/))) { setView("team"); await loadTeam(decodeURIComponent(m[2]), decodeURIComponent(m[1])); }
   else if ((m = h.match(/#\/partido\/(\d+)/))) { setView("match"); await loadMatch(+m[1]); }
   else if ((m = h.match(/#\/comparar\/(\d*)\/?(\d*)/))) {
@@ -963,14 +1115,10 @@ window.addEventListener("hashchange", route);
   for (const lg of state.meta.leagues) {
     leagueFilter.add(new Option(lg, lg));
     $("#rk-league").add(new Option(lg, lg));
+    $("#role-league").add(new Option(lg, lg));
   }
   state.meta.groups.forEach((g) => $("#rk-group").add(new Option(g, g)));
   state.meta.metrics.forEach((m) => $("#rk-metric").add(
     new Option(`${m.label.replace("*", "")}${m.unit === "%" ? "" : " por 90"}${m.label.endsWith("*") ? " (ajust. posesión)" : ""}${m.lower_is_better ? " (menos es mejor)" : ""}`, m.key)));
-  if (!location.hash) {
-    const [first] = await api("/api/jugadores?q=vardy&limit=1");
-    location.hash = `#/jugador/${first.player_id}`;
-  } else {
-    route();
-  }
+  route();   // sin ruta: selector de posición
 })();

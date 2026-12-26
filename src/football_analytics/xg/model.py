@@ -49,6 +49,12 @@ MONOTONE = {
     "is_header": -1, "under_pressure": -1, "one_on_one": +1, "open_goal": +1,
     "gk_closing_down": -1,
 }
+# xGOT: cuanto más cerca del palo va el tiro, más difícil de parar
+MONOTONE_XGOT = {**MONOTONE, "goal_y_off": +1}
+
+# Solo para el xG a puerta (xGOT): a qué punto de la portería va el balón. La portería
+# mide 8 yardas (y de 36 a 44) por 2,67 de alto. goal_y_off = 0 al centro, 4 al palo.
+PLACEMENT = ["goal_y_off", "goal_z"]
 
 FEATURE_LABELS_ES = {
     "distance": "Distancia", "angle": "Ángulo de tiro", "defenders_in_cone": "Defensores en el cono",
@@ -67,9 +73,15 @@ def model_shots(shots: pd.DataFrame) -> pd.DataFrame:
     return shots[shots["shot_type"] != "Penalty"].dropna(subset=["x", "y"]).reset_index(drop=True)
 
 
-def design_matrix(shots: pd.DataFrame, columns: list[str] | None = None) -> pd.DataFrame:
-    """One-hot de categóricas + numéricas + booleanas. `columns` fija el orden (para predecir)."""
+def design_matrix(shots: pd.DataFrame, columns: list[str] | None = None, placement: bool = False) -> pd.DataFrame:
+    """One-hot de categóricas + numéricas + booleanas. `columns` fija el orden (para predecir).
+
+    `placement` añade dónde va el tiro dentro de la portería (solo para el modelo xGOT).
+    """
     X = shots[NUMERIC].astype(float).copy()
+    if placement or (columns is not None and "goal_y_off" in columns):
+        X["goal_y_off"] = (shots["end_y"].astype(float) - 40).abs().clip(upper=4).fillna(2.0)
+        X["goal_z"] = shots["end_z"].astype(float).clip(0, 2.67).fillna(1.0)
     # Portero no visible en el freeze frame (fuera de imagen o portería vacía). Antes
     # se guardaba como distancia 0 y el modelo lo confundía con "portero bajo palos".
     has_ff = shots["has_freeze_frame"] if "has_freeze_frame" in shots else True
@@ -143,10 +155,12 @@ def train_and_evaluate(train: pd.DataFrame, test: pd.DataFrame) -> TrainResult:
     return TrainResult(trained, cols, test, pd.DataFrame(rows))
 
 
-def fit_final(shots: pd.DataFrame) -> tuple[XGBClassifier, list[str]]:
+def fit_final(shots: pd.DataFrame, placement: bool = False) -> tuple[XGBClassifier, list[str]]:
     """XGBoost entrenado con todos los tiros (el que se guarda y se usa después)."""
-    X = design_matrix(shots)
+    X = design_matrix(shots, placement=placement)
     model = make_models()["XGBoost"][1]
+    if placement:
+        model.set_params(monotone_constraints=MONOTONE_XGOT)
     model.fit(X, shots["is_goal"].astype(int))
     return model, X.columns.tolist()
 

@@ -50,6 +50,26 @@ METRICS = {
     "saves_p90": ("Paradas", False),
     "gk_claims_p90": ("Salidas a\ncentros", False),
     "gk_sweeper_p90": ("Salidas\nde líbero", False),
+    # contexto (perfil por posición)
+    "goals_minus_xg_p90": ("Goles − xG", False),
+    "xg_per_shot": ("xG por tiro", False),
+    "sot_pct": ("% tiros a puerta", False),
+    "shot_placement_p90": ("Calidad de remate", False),
+    "box_receptions_p90": ("Recepciones\nen el área", False),
+    "dribble_pct": ("% regates", False),
+    "pass_pct_up": ("% pase bajo\npresión", False),
+    "pass_pct_calm": ("% pase sin\npresión", False),
+    "turnovers_own_half_p90": ("Pérdidas en\ncampo propio", True),
+    "counterpressures_p90": ("Contrapresiones", False),
+    "counterpress_recoveries_p90": ("Recup. tras\npérdida", False),
+    "pressure_regains_p90": ("Presiones que\nrecuperan", False),
+    "pressure_regain_pct": ("% presiones que\nrecuperan", False),
+    "pressures_opp_half_p90": ("Presiones en\ncampo rival", False),
+    "opp_half_pressure_share": ("% presión en\ncampo rival", False),
+    "counterpress_share": ("% contrapresión", False),
+    "ground_duel_pct": ("% duelos en\nel suelo", False),
+    "errors_p90": ("Errores", True),
+    "def_height": ("Altura\ndefensiva", False),
 }
 
 # Plantillas: (columna, bloque). Bloques: Ataque / Creación o Posesión / Defensa
@@ -110,6 +130,14 @@ RATIOS = {
     "pass_pct": ("passes_completed", "passes_attempted"),
     "aerial_pct": ("aerials_won", None),          # denominador = ganados + perdidos
     "save_pct": ("saves", "sot_faced"),
+    "pass_pct_up": ("passes_completed_up", "passes_attempted_up"),
+    "pass_pct_calm": ("passes_completed_calm", "passes_attempted_calm"),
+    "pressure_regain_pct": ("pressure_regains", "pressures"),
+    "ground_duel_pct": ("tackles_won", "ground_duels"),
+    "sot_pct": ("np_sot", "np_shots"),
+    "dribble_pct": ("dribbles", "dribbles_attempted"),
+    "counterpress_share": ("counterpressures", "pressures"),
+    "opp_half_pressure_share": ("pressures_opp_half", "pressures"),
 }
 
 
@@ -122,11 +150,19 @@ def _noise(pool: pd.DataFrame, col: str) -> pd.Series | None:
     mins = pool["minutes"].clip(lower=1)
     if col in RATIOS:
         num, den = RATIOS[col]
+        if (den or "aerials_lost") not in pool.columns:
+            return None
         n = pool["aerials_won"] + pool["aerials_lost"] if col == "aerial_pct" else pool[den]
         p = (pool[col] / 100).clip(0.02, 0.98)
         return (p * (1 - p) / n.clip(lower=1)) * 100 ** 2
     if col == "goals_prevented_p90":
         return 0.2 * pool["sot_faced"] * (90 / mins) ** 2
+    if col == "shot_placement_p90" and "np_sot" in pool:      # misma idea con los tiros a puerta propios
+        return 0.2 * pool["np_sot"] * (90 / mins) ** 2
+    if col == "goals_minus_xg_p90" and "npxg" in pool:        # var(goles − xG) ≈ Σ xG (1 − xG) ≈ 0,9 xG
+        return 0.9 * pool["npxg"] * (90 / mins) ** 2
+    if col == "xg_per_shot" and "np_shots" in pool:          # varianza típica del xG de un tiro ≈ 0,012
+        return 0.012 / pool["np_shots"].clip(lower=1)
     if col.endswith("_p90"):
         # tasa media del grupo (no la del jugador) para que un 0 no tenga varianza 0
         return None if col[:-4] not in pool.columns else pd.Series(90 / mins, index=pool.index)
@@ -145,10 +181,10 @@ def shrink(pool: pd.DataFrame, col: str, keys: list[str]) -> pd.Series:
     if noise is None:
         return pool[col]
     out = pool[col].astype(float).copy()
-    for _, idx in pool.groupby(keys).groups.items():
+    for _, idx in pool.groupby(keys[0] if len(keys) == 1 else keys).groups.items():
         x = pool.loc[idx, col].astype(float)
         nz = noise.loc[idx]
-        if col.endswith("_p90") and col not in ("goals_prevented_p90",):
+        if col.endswith("_p90") and col not in ("goals_prevented_p90", "shot_placement_p90", "goals_minus_xg_p90"):
             nz = nz * max(x.mean(), 1e-6)          # Poisson: var = tasa * 90 / min
         mu, var = x.mean(), x.var()
         if not var > 0:                            # métrica constante en el grupo (p. ej. paradas de un central)

@@ -13,13 +13,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from football_analytics.goalkeepers import add_goalkeeper_metrics, goalkeeper_table, on_target_shots
+from football_analytics.goalkeepers import (ON_TARGET, add_goalkeeper_metrics, add_shooter_metrics, goalkeeper_table,
+                                            on_target_shots, shooter_table)
 from football_analytics.insights import conclusion
 from football_analytics.metrics import position_es
 from scipy.ndimage import gaussian_filter
 
 from football_analytics.metrics import CELL, GRID_X, GRID_Y
-from football_analytics.percentiles import METRICS, TEMPLATES, add_percentiles, player_percentiles
+from football_analytics.percentiles import METRICS, RATIOS, TEMPLATES, add_percentiles, player_percentiles
+from football_analytics.profiles import DETAIL, ROLES, STYLE, cards_for, role_of
 from football_analytics.similarity import similar_players
 from football_analytics.teams import expected_points
 from football_analytics.xg.model import GK_TYPICAL_DIST, design_matrix, explain_shot, load_xgboost, predict_xg
@@ -89,6 +91,10 @@ class DataService:
         ot = on_target_shots(shots)
         ot["xgot"] = xgot_model.predict_proba(design_matrix(ot, xgot_cols))[:, 1]
         players = add_goalkeeper_metrics(players, goalkeeper_table(ot))
+        # tiradores: calidad de remate (xGOT − xG) con todos sus tiros a puerta sin penalti
+        own = shots[(shots["shot_type"] != "Penalty") & shots["outcome"].isin(ON_TARGET)].copy()
+        own["xgot"] = xgot_model.predict_proba(design_matrix(own, xgot_cols))[:, 1]
+        players = add_shooter_metrics(players, shooter_table(shots, own))
         self.pool = add_percentiles(players, MIN_MINUTES)
         # id único por jugador Y competición (Messi está en LaLiga 15/16 y en el Mundial 2022)
         comp_idx = {c: i for i, c in enumerate(sorted(self.pool["competition"].unique()))}
@@ -110,14 +116,22 @@ class DataService:
         order = ["Delanteros", "Extremos", "Mediapuntas", "Centrocampistas", "Laterales", "Centrales", "Porteros"]
         return [g for g in order if g in set(self.pool["position_group"])]
 
-    def search(self, q: str, league: str | None, limit: int) -> list[dict]:
+    def search(self, q: str, league: str | None, limit: int, role: str | None = None) -> list[dict]:
         df = self.pool
         if league:
             df = df[df["competition"] == league]
+        if role in ROLES:
+            df = df[df["position_group"].isin(ROLES[role]["groups"])]
         if q:
-            for token in _norm(q).split():
+            tokens = _norm(q).split()
+            for token in tokens:
                 df = df[df["search"].str.contains(token, regex=False)]
-        df = df.sort_values("minutes", ascending=False).head(limit)
+            # primero quien lo tiene en su nombre ("pique" -> Piqué, no un jugador del Olympique)
+            in_name = df["player"].map(_norm).map(lambda n: all(t in n for t in tokens))
+            df = df.assign(_name=in_name).sort_values(["_name", "minutes"], ascending=False)
+        else:
+            df = df.sort_values("minutes", ascending=False)
+        df = df.head(limit)
         out = df[["player_id", "player", "team", "competition", "position", "minutes"]].copy()
         out["position"] = out["position"].map(position_es)
         return _records(out)
@@ -146,6 +160,7 @@ class DataService:
             "minutes": int(row["minutes"]),
             "matches": int(row["matches"]),
             "pool_size": int(row["pool_size"]),
+            "role": role_of(row["position_group"]),
             "reference": row["reference"],
             "min_minutes": min_minutes(row["competition"]),
             "percentiles": _records(pct_out),
@@ -263,13 +278,78 @@ class DataService:
                 "opponent", "date", "assist_type", "defenders_in_cone"]
         return _records(df[cols])
 
+    # ---------- perfil por posición ----------
+    def roles(self) -> list[dict]:
+        out = []
+        for key, r in ROLES.items():
+            n = int(self.pool["position_group"].isin(r["groups"]).sum())
+            out.append({"key": key, "label": r["label"], "description": r["description"],
+                        "groups": r["groups"], "players": n})
+        return out
+
+    def featured(self, role: str, league: str | None, limit: int) -> list[dict]:
+        """Jugadores destacados de un rol: media de los percentiles de su radar."""
+        if role not in ROLES:
+            return []
+        df = self.pool[self.pool["position_group"].isin(ROLES[role]["groups"])]
+        if league:
+            df = df[df["competition"] == league]
+        score = pd.Series(0.0, index=df.index)
+        for g, part in df.groupby("position_group"):
+            cols = [f"{c}_pct" for c, _ in TEMPLATES[g]]
+            score.loc[part.index] = part[cols].mean(axis=1)
+        df = df.assign(score=score.round(0)).sort_values(["score", "minutes"], ascending=False).head(limit)
+        out = df[["player_id", "player", "team", "competition", "position", "minutes", "score"]].copy()
+        out["position"] = out["position"].map(position_es)
+        return _records(out)
+
+    def profile(self, player_id: int) -> dict | None:
+        """Tarjetas de métricas en contexto según el rol del jugador."""
+        row = self._row(player_id)
+        if row is None:
+            return None
+        group = row["position_group"]
+        peers = self.pool[(self.pool["reference"] == row["reference"]) & (self.pool["position_group"] == group)]
+        cards = []
+        for title, question, cols in cards_for(group):
+            items = []
+            for c in cols:
+                if c not in row.index:
+                    continue
+                label, lower = METRICS[c]
+                pct_unit = c in RATIOS or c.endswith(("_pct", "_share"))
+                item = {"key": c, "label": label.replace("\n", " "),
+                        "value": _clean(float(row[c])), "avg": _clean(float(peers[c].mean())),
+                        "percentile": int(row[f"{c}_pct"]), "lower_is_better": lower,
+                        "style": c in STYLE, "adjusted": c.endswith("_padj_p90"),
+                        "unit": "%" if pct_unit else ("yardas" if c == "def_height" else "por 90")}
+                if c == "xg_per_shot":
+                    item["unit"] = "por tiro"
+                if c in DETAIL:
+                    num, den = DETAIL[c]
+                    item["detail"] = f"{int(round(row[num]))}/{int(round(row[den]))}"
+                items.append(item)
+            cards.append({"title": title, "question": question, "metrics": items})
+        team = self.team_match[(self.team_match["team"] == row["team"])
+                               & (self.team_match["competition"] == row["competition"])]
+        league = self.team_match[self.team_match["competition"] == row["competition"]]
+        context = {
+            "team": row["team"],
+            "ppda": _clean(float(team["ppda"].median())) if len(team) else None,
+            "ppda_league": _clean(float(league.groupby("team")["ppda"].median().median())),
+            "possession": _clean(float(team["possession"].mean())) if len(team) else None,
+        }
+        return {"player_id": int(row["player_id"]), "role": role_of(group), "role_label": ROLES[role_of(group)]["label"],
+                "position_group": group, "pool_size": int(row["pool_size"]), "reference": row["reference"],
+                "cards": cards, "team_context": context,
+                "def_height": _clean(float(row["def_height"])), "def_height_avg": _clean(float(peers["def_height"].mean()))}
+
     def similar(self, player_id: int, n: int) -> list[dict]:
         if self._row(player_id) is None:
             return []
         out = similar_players(self.pool, player_id, n)
-        out = out.merge(self.pool[["player", "team", "player_id"]], on=["player", "team"], how="left")
         out["position"] = out["position"].map(position_es)
-        return _records(out.drop_duplicates("player_id"))
+        return _records(out)
 
     def ranking(self, metric: str, league: str | None, group: str | None, limit: int) -> list[dict]:
         df = self.pool
