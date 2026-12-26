@@ -192,3 +192,26 @@ def test_report_strengths_and_summary():
     text = summary_text({"player": {"conclusion": ""}, "profile": profile})
     assert "recuperaciones (97)" in text and "pases clave (percentil 20)" in text
     assert "más adelantado que la media" in text
+
+
+def test_similarity_reliability_factor():
+    from football_analytics.similarity import reliability, reliability_label
+    r = reliability([3000, 900, 450])
+    assert r[0] == 1.0 and r[0] > r[1] > r[2] > 0.5
+    assert [reliability_label(m) for m in (2500, 1000, 450)] == ["alta", "media", "baja"]
+
+
+def test_canonical_team_names():
+    import importlib.util
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("build_dataset", root / "scripts" / "build_dataset.py")
+    bd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bd)
+    matches = pd.DataFrame({"match_id": [1], "home_team_home_team_name": ["Olympique de Marseille"],
+                            "away_team_away_team_name": ["Lyon"]})
+    tables = {"players": [{"match_id": 1, "team": "Marseille"}, {"match_id": 1, "team": "Lyon"}],
+              "shots": [], "team_match": [{"match_id": 1, "team": "Lyon", "opponent": "Marseille"}],
+              "network_nodes": [], "network_edges": []}
+    assert bd.canonical_team_names(tables, matches) == 1
+    assert tables["players"][0]["team"] == "Olympique de Marseille"
+    assert tables["team_match"][0]["opponent"] == "Olympique de Marseille"

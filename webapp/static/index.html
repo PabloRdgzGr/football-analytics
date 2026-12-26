@@ -28,7 +28,7 @@
     </nav>
     <div class="search">
       <input id="search" type="search" placeholder="Busca un jugador o equipo…" autocomplete="off">
-      <select id="league-filter" aria-label="Liga"><option value="">Todas las ligas</option></select>
+      <select id="league-filter" aria-label="Competición" title="Competición de las listas (destacados, ranking, equipos). Similares y comparador siguen siendo entre ligas."></select>
       <ul id="suggestions" class="suggestions" hidden></ul>
     </div>
   </header>
@@ -54,7 +54,6 @@
         </div>
         <div class="role-search">
           <input id="role-q" type="search" placeholder="Busca un jugador…" autocomplete="off">
-          <select id="role-league" aria-label="Liga"><option value="">Todas las competiciones</option></select>
           <ul class="suggestions" id="role-suggestions" hidden></ul>
         </div>
       </div>
@@ -80,6 +79,8 @@
         </div>
         <div class="kpis" id="p-kpis"></div>
       </div>
+
+      <div class="ctx-bar" id="p-ctx"></div>
 
       <div class="grid">
         <article class="card">
@@ -147,7 +148,11 @@
         <article class="card">
           <header class="card-head">
             <h2>Jugadores similares</h2>
-            <p class="muted">Misma posición, cualquier liga · similitud del coseno sobre las 12 métricas de su posición</p>
+            <p class="muted" id="sim-sub">Misma posición, cualquier liga · según su temporada completa · el parecido se ajusta por los minutos de cada uno</p>
+            <div class="toggle" id="sim-scope">
+              <button data-scope="same" class="active">Ligas</button>
+              <button data-scope="other">Selecciones</button>
+            </div>
           </header>
           <div id="similar" class="similar"></div>
         </article>
@@ -162,6 +167,7 @@
           <span class="vs">vs</span>
           <div class="cmp-pick b"><span class="dot"></span><input id="cmp-b" type="search" placeholder="Jugador B…" autocomplete="off"><ul class="suggestions" hidden></ul></div>
         </div>
+        <div class="ctx-bar" id="cmp-ctx"></div>
         <p class="muted small" id="cmp-note">Elige dos jugadores. Se usan las 12 métricas de la posición del jugador A; cada percentil es frente a jugadores de su misma posición (las 4 ligas juntas, o la Euro y el Mundial juntos).</p>
       </div>
       <div id="cmp-result" hidden>
@@ -271,12 +277,11 @@
         <header class="card-head row">
           <div>
             <h2>Ranking por 90 minutos</h2>
-            <p class="muted">Mínimo 900 minutos en liga y 270 en torneos · haz clic en un jugador para abrir su ficha</p>
+            <p class="muted" id="rk-sub">Mínimo 900 minutos en liga y 270 en torneos · haz clic en un jugador para abrir su ficha</p>
           </div>
           <div class="filters">
             <select id="rk-metric" aria-label="Métrica"></select>
             <select id="rk-group" aria-label="Posición"><option value="">Todas las posiciones</option></select>
-            <select id="rk-league" aria-label="Liga"><option value="">Todas las ligas</option></select>
           </div>
         </header>
         <table class="table">

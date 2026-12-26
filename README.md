@@ -92,6 +92,24 @@ Resultado: los valores ≥99 pasan del 2,7 % al 1,1 % (el 1 % teórico) y no que
 
 **Ajuste por posesión.** Un defensa del Barça (68 % de posesión) defiende muchos menos minutos que uno de un equipo que no tiene el balón, así que sus entradas o intercepciones "en bruto" le penalizan. Las acciones defensivas de cada partido (entradas, intercepciones, recuperaciones, presiones, despejes y bloqueos) se reescalan como si el rival hubiera tenido el balón el 50 % del tiempo (`× 50 / posesión del rival`, acotado entre 0,6 y 1,6). Con el ajuste, Busquets pasa de 2,15 a 3,21 entradas por 90 (percentil 97), y Kanté, cuyo Leicester apenas tenía el balón, baja de 2,89 a 2,54. En la web van marcadas con *.
 
+### Filtros por competición y contexto
+
+Dos tipos de filtro, pensados para no estropear lo que ya funciona entre ligas:
+
+- **Competición (arriba a la derecha):** decide qué **listas** se ven: destacados de cada posición, ranking y clasificaciones. Las ligas y los torneos de selecciones nunca se mezclan en una lista (se puede elegir una liga, las 4 juntas, un torneo o los dos juntos). El buscador sigue encontrando a cualquiera, con la competición elegida primero.
+- **Contexto (en la ficha y en el comparador):** aísla el rendimiento de un jugador por **campo** (local / visitante), **zona del rival** según la clasificación real (1.º-6.º, 7.º-14.º, 15.º en adelante) y, en torneos, **fase** (grupos / eliminatorias) y rival que llegó a cuartos. Se recalculan los números clave, el radar, las métricas en contexto, el mapa de tiros, los mapas de calor, las flechas y el informe PDF. En el comparador, el mismo filtro se aplica a los dos ("Messi vs. Neymar, solo contra la zona alta").
+
+Para que los filtros no engañen:
+
+- El percentil en un contexto se calcula **frente a otros jugadores en ese mismo contexto** (casi todo el mundo rinde peor fuera de casa), con el mismo ajuste por fiabilidad.
+- El mínimo de minutos baja en proporción a la parte de la temporada que entra en el filtro (900 → 450 de visitante), y siempre se ve cuántos minutos y partidos entran.
+- Si el grupo de comparación queda por debajo de 20 jugadores, o el jugador no llega al mínimo, se enseñan sus valores pero **no se inventa un percentil**.
+- Cada métrica muestra su diferencia con la temporada completa (▲▼).
+- "Comparar con: las 4 ligas / su liga" cambia el grupo de referencia de los percentiles.
+- Sin filtros, todo da exactamente lo mismo que antes (hay tests que lo comprueban).
+
+**Jugadores similares fiables.** Un perfil de 5 partidos de un Mundial tiene mucho más ruido que uno de 35 de liga, así que por defecto los similares salen del mismo tipo de muestra (liga con liga), con los de selecciones en una pestaña aparte. Para salir hace falta un mínimo de 450 minutos en torneos, y el % de parecido se multiplica por la fiabilidad de la muestra, `m / (m + 300)` relativa a una temporada completa. Cada similar muestra sus minutos y una etiqueta de fiabilidad (alta, media o baja). El comparador deja comparar a cualquiera con cualquiera y avisa cuando las muestras son muy distintas.
+
 ### Informe de scouting (PDF)
 
 El botón **Informe PDF** de la ficha genera un informe de **2 páginas en A4 horizontal**, con el mismo formato que usan los departamentos de scouting:
@@ -253,6 +271,7 @@ football-analytics/
 - [x] Percentiles robustos (grupos grandes, empirical Bayes, Hazen)
 - [x] Jugadores por posición con métricas en contexto y xGOT con la colocación del tiro
 - [x] Informe de scouting en PDF (2 páginas) e imagen resumen adaptada a cada posición
+- [x] Filtros por competición y contexto (local/visitante, zona del rival, fase) y similares ajustados por fiabilidad
 - [ ] xT (expected threat) de pases y conducciones
 - [ ] Despliegue público (demo online)
 - [ ] Módulos: Leverkusen invicto 23/24, evolución de Messi 2004–2021, rendimiento vs. valor de mercado

@@ -6,7 +6,9 @@ la API es síncrona y no necesita base de datos ni cola de trabajos.
 from __future__ import annotations
 
 import math
+import threading
 import unicodedata
+from collections import OrderedDict
 from functools import cached_property
 from pathlib import Path
 
@@ -19,10 +21,10 @@ from football_analytics.insights import conclusion
 from football_analytics.metrics import position_es
 from scipy.ndimage import gaussian_filter
 
-from football_analytics.metrics import CELL, GRID_X, GRID_Y
+from football_analytics.metrics import CELL, GRID_X, GRID_Y, aggregate_players
 from football_analytics.percentiles import METRICS, RATIOS, TEMPLATES, add_percentiles, player_percentiles
 from football_analytics.profiles import DETAIL, ROLES, STYLE, cards_for, role_of
-from football_analytics.similarity import similar_players
+from football_analytics.similarity import SCOPES, is_league, similar_players
 from football_analytics.teams import expected_points
 from football_analytics.xg.model import GK_TYPICAL_DIST, design_matrix, explain_shot, load_xgboost, predict_xg
 from football_analytics.xg.plots import synthetic_shots
@@ -33,6 +35,51 @@ MIN_MINUTES = {"default": 900, "Euro 2024": 270, "Mundial 2022": 270}   # torneo
 
 def min_minutes(competition: str) -> int:
     return MIN_MINUTES.get(competition, MIN_MINUTES["default"])
+
+
+# ---------- filtros de contexto ----------
+CONTEXT_KEYS = ("campo", "rival", "fase")
+CONTEXT_VALUES = {"campo": {"local", "visitante"}, "rival": {"alta", "media", "baja", "resto"},
+                  "fase": {"grupos", "eliminatorias"}}
+CONTEXT_LABEL = {
+    ("campo", "local"): "de local", ("campo", "visitante"): "de visitante",
+    ("rival", "alta"): "contra la zona alta", ("rival", "media"): "contra la zona media",
+    ("rival", "baja"): "contra la zona baja", ("rival", "resto"): "contra rivales que no llegaron a cuartos",
+    ("fase", "grupos"): "en la fase de grupos", ("fase", "eliminatorias"): "en eliminatorias",
+}
+TOURNAMENT_ALTA = "contra rivales que llegaron a cuartos"
+MIN_CONTEXT_MINUTES = 180            # suelo del mínimo de minutos en un contexto
+MIN_POOL = 20                        # con menos jugadores para comparar, un percentil no significa nada
+
+
+def parse_context(campo: str | None = None, rival: str | None = None, fase: str | None = None) -> tuple:
+    """Normaliza el filtro de contexto a una tupla ordenada y hashable (vacía = sin filtro)."""
+    raw = {"campo": campo, "rival": rival, "fase": fase}
+    return tuple((k, raw[k]) for k in CONTEXT_KEYS if raw[k] in CONTEXT_VALUES[k])
+
+
+def context_label(ctx: tuple, competition: str = "") -> str:
+    parts = []
+    for k, v in ctx:
+        if (k, v) == ("rival", "alta") and not is_league(competition):
+            parts.append(TOURNAMENT_ALTA)
+        else:
+            parts.append(CONTEXT_LABEL[(k, v)])
+    return ", ".join(parts)
+
+
+SCOPE_GROUPS = {"ligas": "4 grandes ligas 15/16", "selecciones": "Euro 2024 + Mundial 2022"}
+
+
+def in_scope(df: pd.DataFrame, scope: str | None) -> pd.DataFrame:
+    """Filtro de competición de las listas: una competición, "ligas" o "selecciones" (o nada = todas)."""
+    if not scope:
+        return df
+    if scope == "ligas":
+        return df[df["competition"].map(is_league)]
+    if scope == "selecciones":
+        return df[~df["competition"].map(is_league)]
+    return df[df["competition"] == scope]
 
 
 def _norm(s: str) -> str:
@@ -64,6 +111,10 @@ class DataService:
             )
         players = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
         players["player"] = players["player"].str.replace("''", "'", regex=False)  # "N''Golo" en los datos
+        # jugador-partido de todas las competiciones (para los filtros de contexto)
+        self.player_match = pd.concat([pd.read_parquet(f.parent / "player_match.parquet") for f in files],
+                                      ignore_index=True)
+        self.player_match["player"] = self.player_match["player"].str.replace("''", "'", regex=False)
 
         # rejillas y acciones progresivas, con su competición (un jugador puede estar en varias)
         label = {f.parent: pd.read_parquet(f, columns=["competition"])["competition"].iloc[0] for f in files}
@@ -90,21 +141,30 @@ class DataService:
         xgot_model, xgot_cols = load_xgboost(root / "models" / "xgot")
         ot = on_target_shots(shots)
         ot["xgot"] = xgot_model.predict_proba(design_matrix(ot, xgot_cols))[:, 1]
-        players = add_goalkeeper_metrics(players, goalkeeper_table(ot))
-        self.on_target = ot                      # tiros a puerta con su xGOT (informe de porteros)
+        self.on_target = ot                      # tiros a puerta con su xGOT (porteros)
         # tiradores: calidad de remate (xGOT − xG) con todos sus tiros a puerta sin penalti
         own = shots[(shots["shot_type"] != "Penalty") & shots["outcome"].isin(ON_TARGET)].copy()
         own["xgot"] = xgot_model.predict_proba(design_matrix(own, xgot_cols))[:, 1]
-        players = add_shooter_metrics(players, shooter_table(shots, own))
-        self.pool = add_percentiles(players, MIN_MINUTES)
-        # id único por jugador Y competición (Messi está en LaLiga 15/16 y en el Mundial 2022)
-        comp_idx = {c: i for i, c in enumerate(sorted(self.pool["competition"].unique()))}
-        self.pool["raw_id"] = self.pool["player_id"]
-        self.pool["player_id"] = self.pool["raw_id"] * 10 + self.pool["competition"].map(comp_idx)
-        self._uid = dict(zip(zip(self.pool["raw_id"], self.pool["competition"]), self.pool["player_id"]))
-        self.pool["search"] = self.pool["player"].map(_norm) + " " + self.pool["team"].map(_norm)
+        self.own_on_target = own
         self.shots = shots
+        # id único por jugador Y competición (Messi está en LaLiga 15/16 y en el Mundial 2022)
+        self._comp_idx = {c: i for i, c in enumerate(sorted(players["competition"].unique()))}
+        self.all_rows = self._finish(players, shots, own, ot)
+        self.pool = add_percentiles(self.all_rows, MIN_MINUTES)
+        self._uid = dict(zip(zip(self.pool["raw_id"], self.pool["competition"]), self.pool["player_id"]))
+        self._ctx_cache: OrderedDict = OrderedDict()
+        self._ctx_lock = threading.Lock()      # la web pide ficha, perfil y tiros a la vez: se calcula una vez
         self._build_match_table()
+        self._build_context_table()
+
+    def _finish(self, players: pd.DataFrame, shots: pd.DataFrame, own: pd.DataFrame, ot: pd.DataFrame) -> pd.DataFrame:
+        """Métricas de porteros y tiradores + id único. Mismo camino para la temporada y para un contexto."""
+        players = add_goalkeeper_metrics(players, goalkeeper_table(ot))
+        players = add_shooter_metrics(players, shooter_table(shots, own))
+        players["raw_id"] = players["player_id"]
+        players["player_id"] = players["raw_id"] * 10 + players["competition"].map(self._comp_idx)
+        players["search"] = players["player"].map(_norm) + " " + players["team"].map(_norm)
+        return players
 
     # ---------- consultas ----------
     @cached_property
@@ -118,22 +178,19 @@ class DataService:
         return [g for g in order if g in set(self.pool["position_group"])]
 
     def search(self, q: str, league: str | None, limit: int, role: str | None = None) -> list[dict]:
+        """Busca en TODAS las competiciones; si hay una elegida (`league`), sus jugadores salen primero."""
         df = self.pool
-        if league:
-            df = df[df["competition"] == league]
         if role in ROLES:
             df = df[df["position_group"].isin(ROLES[role]["groups"])]
-        if q:
-            tokens = _norm(q).split()
-            for token in tokens:
-                df = df[df["search"].str.contains(token, regex=False)]
-            # primero quien lo tiene en su nombre ("pique" -> Piqué, no un jugador del Olympique)
-            in_name = df["player"].map(_norm).map(lambda n: all(t in n for t in tokens))
-            df = df.assign(_name=in_name).sort_values(["_name", "minutes"], ascending=False)
-        else:
-            df = df.sort_values("minutes", ascending=False)
-        df = df.head(limit)
-        out = df[["player_id", "player", "team", "competition", "position", "minutes"]].copy()
+        tokens = _norm(q).split() if q else []
+        for token in tokens:
+            df = df[df["search"].str.contains(token, regex=False)]
+        if not tokens and league:                       # sin texto: solo la competición elegida
+            df = in_scope(df, league)
+        in_name = df["player"].map(_norm).map(lambda n: all(t in n for t in tokens)) if tokens else True
+        in_comp = df.index.isin(in_scope(df, league).index) if league else True
+        df = df.assign(_name=in_name, _comp=in_comp).sort_values(["_name", "_comp", "minutes"], ascending=False)
+        out = df.head(limit)[["player_id", "player", "team", "competition", "position", "minutes"]].copy()
         out["position"] = out["position"].map(position_es)
         return _records(out)
 
@@ -141,33 +198,103 @@ class DataService:
         hit = self.pool[self.pool["player_id"] == player_id]
         return None if hit.empty else hit.iloc[0]
 
-    def player(self, player_id: int) -> dict | None:
-        row = self._row(player_id)
-        if row is None:
+    def _view(self, player_id: int, ctx: tuple = (), reference: str = "group") -> dict | None:
+        """Jugador visto en un contexto: su fila (temporada y contexto) y si entra en los percentiles."""
+        base = self._row(player_id)
+        if base is None:
             return None
-        pct = player_percentiles(self.pool, player_id)
-        pshots = self._of(self.shots, row)
+        pool, rows = self.pool_for(ctx, reference)
+        hit = pool[pool["player_id"] == player_id]
+        reason = None
+        if len(hit):
+            row, eligible = hit.iloc[0], True
+            # con filtros o comparando solo con su liga, el grupo puede quedar muy pequeño
+            if (ctx or reference == "league") and int(row["pool_size"]) < MIN_POOL:
+                eligible, reason = False, "pool"
+        else:
+            r2 = rows[rows["player_id"] == player_id]
+            row, eligible, reason = (r2.iloc[0] if len(r2) else None), False, "minutes"
+        matches = None
+        if ctx:
+            pairs = self._context_pairs(ctx)
+            ok = set(zip(pairs["match_id"], pairs["team"]))
+            pm = self._of(self.player_match, base)
+            matches = {m for m, t in zip(pm["match_id"], pm["team"]) if (m, t) in ok}
+        return {"base": base, "row": row, "eligible": eligible, "pool": pool, "ctx": ctx,
+                "reference": reference, "matches": matches, "reason": reason}
+
+    def _ctx_filter(self, df: pd.DataFrame, v: dict) -> pd.DataFrame:
+        """Filas (de un partido) que entran en el contexto del jugador."""
+        return df if v["matches"] is None else df[df["match_id"].isin(v["matches"])]
+
+    def other_competitions(self, player_id: int) -> list[dict]:
+        base = self._row(player_id)
+        if base is None:
+            return []
+        same = self.pool[(self.pool["raw_id"] == base["raw_id"])]
+        return _records(same[["player_id", "competition", "team", "minutes"]].sort_values(
+            "competition", key=lambda c: c.map(lambda x: (not is_league(x), x))))
+
+    def player(self, player_id: int, ctx: tuple = (), reference: str = "group") -> dict | None:
+        v = self._view(player_id, ctx, reference)
+        if v is None:
+            return None
+        base, row = v["base"], v["row"]
+        pshots = self._ctx_filter(self._of(self.shots, base), v)
         np_shots = pshots[pshots["shot_type"] != "Penalty"]
+        season_pct = player_percentiles(self.pool, player_id)
+        if v["eligible"]:
+            pct = player_percentiles(v["pool"], player_id)
+        else:                     # muestra insuficiente en este contexto: valores sí, percentiles no
+            pct = season_pct.copy()
+            pct["value"] = [float(row[k]) if row is not None else None for k in pct["key"]]
+            pct["percentile"] = None
         pct_out = pct.copy()
+        pct_out["season_value"] = season_pct["value"].to_numpy()
         pct_out["metric"] = pct_out["metric"].str.replace("\n", " ")
         pct_out["unit"] = np.where(pct_out["key"].str.endswith("_pct"), "%", "por 90")
-        return {
-            "player_id": int(row["player_id"]),
-            "player": row["player"],
-            "team": row["team"],
-            "competition": row["competition"],
-            "position": position_es(row["position"]),
-            "position_group": row["position_group"],
-            "minutes": int(row["minutes"]),
-            "matches": int(row["matches"]),
-            "pool_size": int(row["pool_size"]),
-            "role": role_of(row["position_group"]),
-            "reference": row["reference"],
-            "min_minutes": min_minutes(row["competition"]),
+        ref_row = row if v["eligible"] else base
+        out = {
+            "player_id": int(base["player_id"]),
+            "player": base["player"],
+            "team": base["team"],
+            "competition": base["competition"],
+            "position": position_es(base["position"]),
+            "position_group": base["position_group"],
+            "minutes": int(row["minutes"]) if row is not None else 0,
+            "matches": int(row["matches"]) if row is not None else 0,
+            "pool_size": int(ref_row["pool_size"]),
+            "role": role_of(base["position_group"]),
+            "reference": ref_row["reference"],
+            "reference_mode": reference,
+            "min_minutes": self.context_min_minutes(ctx, base["competition"]),
             "percentiles": _records(pct_out),
-            "kpis": self._kpis(row, pshots, np_shots),
-            # con el xG propio, el mismo que los números clave ("xG propio")
-            "conclusion": conclusion(pshots.assign(xg=pshots["xg_model"]), pct, row["position_group"]),
+            "kpis": self._kpis(row, pshots, np_shots) if row is not None else [],
+            "conclusion": (conclusion(pshots.assign(xg=pshots["xg_model"]), pct, base["position_group"])
+                           if v["eligible"] else ""),
+            "other_competitions": self.other_competitions(player_id),
+            "context": self._context_info(v),
+        }
+        return out
+
+    def _context_info(self, v: dict) -> dict:
+        base, row = v["base"], v["row"]
+        comp = base["competition"]
+        return {
+            "active": bool(v["ctx"]),
+            "filters": dict(v["ctx"]),
+            "label": context_label(v["ctx"], comp),
+            "minutes": int(row["minutes"]) if row is not None else 0,
+            "matches": int(row["matches"]) if row is not None else 0,
+            "season_minutes": int(base["minutes"]),
+            "season_matches": int(base["matches"]),
+            "min_minutes": self.context_min_minutes(v["ctx"], comp),
+            "eligible": bool(v["eligible"]),
+            "reason": v["reason"],
+            "pool_size": int(row["pool_size"]) if row is not None and "pool_size" in row.index and not pd.isna(row["pool_size"]) else 0,
+            "min_pool": MIN_POOL,
+            "is_league": is_league(comp),
+            "reference_mode": v["reference"],
         }
 
     @staticmethod
@@ -228,38 +355,41 @@ class DataService:
         """Filas de una tabla que son de este jugador en esta competición."""
         return df[(df["player_id"] == row["raw_id"]) & (df["competition"] == row["competition"])]
 
-    def report_bundle(self, player_id: int) -> dict | None:
-        """Todo lo que necesita el informe de scouting (PDF y PNG) de un jugador."""
-        row = self._row(player_id)
-        if row is None:
+    def report_bundle(self, player_id: int, ctx: tuple = (), reference: str = "group") -> dict | None:
+        """Todo lo que necesita el informe de scouting (PDF y PNG) de un jugador, en su contexto."""
+        v = self._view(player_id, ctx, reference)
+        if v is None:
             return None
-        pshots = self._of(self.shots, row)
+        base = v["base"]
+        pshots = self._ctx_filter(self._of(self.shots, base), v)
         np_shots = pshots[pshots["shot_type"] != "Penalty"].copy()
         np_shots["xg"] = np_shots["xg_model"]          # el informe usa siempre el xG propio
-        role = role_of(row["position_group"])
+        player = self.player(player_id, ctx, reference)
+        if not v["eligible"]:                           # sin percentiles en este contexto: informe de temporada
+            return self.report_bundle(player_id, (), reference) | {"context_skipped": player["context"]}
         bundle = {
-            "player": self.player(player_id),
-            "percentiles": player_percentiles(self.pool, player_id),
-            "profile": self.profile(player_id),
+            "player": player,
+            "percentiles": player_percentiles(v["pool"], player_id),
+            "profile": self.profile(player_id, ctx, reference),
             "similar": self.similar(player_id, 5),
             "shots": np_shots.sort_values("date").reset_index(drop=True),
-            "touches": self.heatmap(player_id, "touches"),
-            "defensive": self.heatmap(player_id, "defensive"),
-            "prog_passes": pd.DataFrame(self.progressive_actions(player_id, "pass")),
-            "prog_carries": pd.DataFrame(self.progressive_actions(player_id, "carry")),
+            "touches": self.heatmap(player_id, "touches", ctx),
+            "defensive": self.heatmap(player_id, "defensive", ctx),
+            "prog_passes": pd.DataFrame(self.progressive_actions(player_id, "pass", ctx)),
+            "prog_carries": pd.DataFrame(self.progressive_actions(player_id, "carry", ctx)),
         }
-        if role == "portero":
-            faced = self.on_target[(self.on_target["gk_id"] == row["raw_id"])
-                                   & (self.on_target["competition"] == row["competition"])]
-            bundle["faced"] = faced.reset_index(drop=True)
+        if role_of(base["position_group"]) == "portero":
+            faced = self.on_target[(self.on_target["gk_id"] == base["raw_id"])
+                                   & (self.on_target["competition"] == base["competition"])]
+            bundle["faced"] = self._ctx_filter(faced, v).reset_index(drop=True)
         return bundle
 
-    def report(self, player_id: int, kind: str = "pdf") -> bytes | None:
+    def report(self, player_id: int, kind: str = "pdf", ctx: tuple = (), reference: str = "group") -> bytes | None:
         """Informe de scouting: PDF de 2 páginas (`pdf`) o imagen resumen (`png`)."""
         import tempfile
 
         from football_analytics.viz.scouting import scouting_pdf, summary_png
-        bundle = self.report_bundle(player_id)
+        bundle = self.report_bundle(player_id, ctx, reference)
         if bundle is None:
             return None
         with tempfile.TemporaryDirectory() as tmp:
@@ -270,10 +400,11 @@ class DataService:
     def report_png(self, player_id: int) -> bytes | None:
         return self.report(player_id, "png")
 
-    def heatmap(self, player_id: int, kind: str) -> dict:
+    def heatmap(self, player_id: int, kind: str, ctx: tuple = ()) -> dict:
         """Densidad suavizada (rejilla de 2 yardas + filtro gaussiano) y reparto por zonas."""
-        g = self._of(self.grids, self._row(player_id))
-        g = g[g["kind"] == kind]
+        v = self._view(player_id, ctx)
+        g = self._ctx_filter(self._of(self.grids, v["base"]), v)
+        g = g[g["kind"] == kind].groupby(["gx", "gy"], as_index=False)["n"].sum()
         grid = np.zeros((GRID_Y, GRID_X), dtype=float)
         grid[g["gy"].to_numpy(), g["gx"].to_numpy()] = g["n"].to_numpy()
         total = float(grid.sum())
@@ -293,16 +424,17 @@ class DataService:
         return {"kind": kind, "cell": CELL, "nx": GRID_X, "ny": GRID_Y, "total": int(total),
                 "density": np.round(density, 3).tolist(), "zones": zones, "thirds": thirds, "lanes": lanes}
 
-    def progressive_actions(self, player_id: int, kind: str) -> list[dict]:
-        df = self._of(self.progressive, self._row(player_id))
+    def progressive_actions(self, player_id: int, kind: str, ctx: tuple = ()) -> list[dict]:
+        v = self._view(player_id, ctx)
+        df = self._ctx_filter(self._of(self.progressive, v["base"]), v)
         df = df[df["kind"] == kind]
         return _records(df[["x", "y", "end_x", "end_y"]])
 
-    def player_shots(self, player_id: int) -> list[dict]:
-        row = self._row(player_id)
-        if row is None:
+    def player_shots(self, player_id: int, ctx: tuple = ()) -> list[dict]:
+        v = self._view(player_id, ctx)
+        if v is None:
             return []
-        df = self._of(self.shots, row)
+        df = self._ctx_filter(self._of(self.shots, v["base"]), v)
         df = df[df["shot_type"] != "Penalty"]
         cols = ["x", "y", "xg", "xg_model", "is_goal", "outcome", "body_part", "minute",
                 "opponent", "date", "assist_type", "defenders_in_cone"]
@@ -321,9 +453,7 @@ class DataService:
         """Jugadores destacados de un rol: media de los percentiles de su radar."""
         if role not in ROLES:
             return []
-        df = self.pool[self.pool["position_group"].isin(ROLES[role]["groups"])]
-        if league:
-            df = df[df["competition"] == league]
+        df = in_scope(self.pool[self.pool["position_group"].isin(ROLES[role]["groups"])], league)
         score = pd.Series(0.0, index=df.index)
         for g, part in df.groupby("position_group"):
             cols = [f"{c}_pct" for c, _ in TEMPLATES[g]]
@@ -333,24 +463,30 @@ class DataService:
         out["position"] = out["position"].map(position_es)
         return _records(out)
 
-    def profile(self, player_id: int) -> dict | None:
+    def profile(self, player_id: int, ctx: tuple = (), reference: str = "group") -> dict | None:
         """Tarjetas de métricas en contexto según el rol del jugador."""
-        row = self._row(player_id)
-        if row is None:
+        v = self._view(player_id, ctx, reference)
+        if v is None:
             return None
-        group = row["position_group"]
-        peers = self.pool[(self.pool["reference"] == row["reference"]) & (self.pool["position_group"] == group)]
+        base, row = v["base"], v["row"]
+        group = base["position_group"]
+        ref_row = row if v["eligible"] else self._row(player_id)
+        pool = v["pool"] if v["eligible"] else self.pool
+        peers = pool[(pool["reference"] == ref_row["reference"]) & (pool["position_group"] == group)]
+        season = self._row(player_id)
         cards = []
         for title, question, cols in cards_for(group):
             items = []
             for c in cols:
-                if c not in row.index:
+                if row is None or c not in row.index:
                     continue
                 label, lower = METRICS[c]
                 pct_unit = c in RATIOS or c.endswith(("_pct", "_share"))
                 item = {"key": c, "label": label.replace("\n", " "),
                         "value": _clean(float(row[c])), "avg": _clean(float(peers[c].mean())),
-                        "percentile": int(row[f"{c}_pct"]), "lower_is_better": lower,
+                        "season_value": _clean(float(season[c])),
+                        "percentile": int(row[f"{c}_pct"]) if v["eligible"] else None,
+                        "lower_is_better": lower,
                         "style": c in STYLE, "adjusted": c.endswith("_padj_p90"),
                         "unit": "%" if pct_unit else ("yardas" if c == "def_height" else "por 90")}
                 if c == "xg_per_shot":
@@ -360,31 +496,30 @@ class DataService:
                     item["detail"] = f"{int(round(row[num]))}/{int(round(row[den]))}"
                 items.append(item)
             cards.append({"title": title, "question": question, "metrics": items})
-        team = self.team_match[(self.team_match["team"] == row["team"])
-                               & (self.team_match["competition"] == row["competition"])]
-        league = self.team_match[self.team_match["competition"] == row["competition"]]
+        games = self._ctx_filter(self.team_match[(self.team_match["team"] == base["team"])
+                                                 & (self.team_match["competition"] == base["competition"])], v)
+        league = self.team_match[self.team_match["competition"] == base["competition"]]
         context = {
-            "team": row["team"],
-            "ppda": _clean(float(team["ppda"].median())) if len(team) else None,
+            "team": base["team"],
+            "ppda": _clean(float(games["ppda"].median())) if len(games) else None,
             "ppda_league": _clean(float(league.groupby("team")["ppda"].median().median())),
-            "possession": _clean(float(team["possession"].mean())) if len(team) else None,
+            "possession": _clean(float(games["possession"].mean())) if len(games) else None,
         }
-        return {"player_id": int(row["player_id"]), "role": role_of(group), "role_label": ROLES[role_of(group)]["label"],
-                "position_group": group, "pool_size": int(row["pool_size"]), "reference": row["reference"],
-                "cards": cards, "team_context": context,
-                "def_height": _clean(float(row["def_height"])), "def_height_avg": _clean(float(peers["def_height"].mean()))}
+        return {"player_id": int(base["player_id"]), "role": role_of(group), "role_label": ROLES[role_of(group)]["label"],
+                "position_group": group, "pool_size": int(ref_row["pool_size"]), "reference": ref_row["reference"],
+                "cards": cards, "team_context": context, "context": self._context_info(v),
+                "def_height": _clean(float(row["def_height"])) if row is not None else None,
+                "def_height_avg": _clean(float(peers["def_height"].mean()))}
 
-    def similar(self, player_id: int, n: int) -> list[dict]:
+    def similar(self, player_id: int, n: int, scope: str = "same") -> list[dict]:
         if self._row(player_id) is None:
             return []
-        out = similar_players(self.pool, player_id, n)
+        out = similar_players(self.pool, player_id, n, scope if scope in SCOPES else "same")
         out["position"] = out["position"].map(position_es)
         return _records(out)
 
     def ranking(self, metric: str, league: str | None, group: str | None, limit: int) -> list[dict]:
-        df = self.pool
-        if league:
-            df = df[df["competition"] == league]
+        df = in_scope(self.pool, league)
         if group:
             df = df[df["position_group"] == group]
         df = df.sort_values(metric, ascending=METRICS[metric][1]).head(limit)
@@ -463,31 +598,56 @@ class DataService:
         }
 
     # ------------------------------------------------------------------ comparador
-    def compare(self, a: int, b: int) -> dict | None:
-        """Dos jugadores con las 12 métricas de la posición del primero."""
-        ra, rb = self._row(a), self._row(b)
-        if ra is None or rb is None:
+    def compare(self, a: int, b: int, ctx: tuple = (), reference: str = "group") -> dict | None:
+        """Dos jugadores con las 12 métricas de la posición del primero, en el mismo contexto.
+
+        Cada percentil es frente al grupo de referencia de su jugador, así que se pueden
+        comparar jugadores de ligas distintas. Si las muestras son muy distintas (35 partidos
+        de liga frente a 6 de un Mundial), se avisa.
+        """
+        va_, vb_ = self._view(a, ctx, reference), self._view(b, ctx, reference)
+        if va_ is None or vb_ is None:
             return None
-        tmpl = [(c, g) for c, g in TEMPLATES.get(ra["position_group"], TEMPLATES["Delanteros"])]
+        ra, rb = va_["row"], vb_["row"]
+        if ra is None or rb is None:
+            return {"error": "Uno de los dos no tiene minutos en este contexto",
+                    "a": self._compare_info(va_), "b": self._compare_info(vb_)}
+        tmpl = [(c, g) for c, g in TEMPLATES.get(va_["base"]["position_group"], TEMPLATES["Delanteros"])]
+        both = va_["eligible"] and vb_["eligible"]
         metrics = []
         for col, group in tmpl:
             label, lower = METRICS[col]
             metrics.append({
                 "key": col, "label": label.replace("\n", " "), "group": group, "lower_is_better": lower,
                 "unit": "%" if col.endswith("_pct") else "por 90",
-                "a_value": round(float(ra[col]), 3), "a_pct": int(ra[f"{col}_pct"]),
-                "b_value": round(float(rb[col]), 3), "b_pct": int(rb[f"{col}_pct"]),
+                "a_value": round(float(ra[col]), 3), "a_pct": int(ra[f"{col}_pct"]) if va_["eligible"] else None,
+                "b_value": round(float(rb[col]), 3), "b_pct": int(rb[f"{col}_pct"]) if vb_["eligible"] else None,
             })
-        va = np.array([m["a_pct"] for m in metrics], float) - 50
-        vb = np.array([m["b_pct"] for m in metrics], float) - 50
-        sim = float(va @ vb / (np.linalg.norm(va) * np.linalg.norm(vb) + 1e-9) * 100)
-        info = lambda r: {"player_id": int(r["player_id"]), "player": r["player"], "team": r["team"],  # noqa: E731
-                          "competition": r["competition"], "position": position_es(r["position"]),
-                          "position_group": r["position_group"], "minutes": int(r["minutes"])}
-        return {"a": info(ra), "b": info(rb), "metrics": metrics, "similarity": round(sim, 1),
-                "same_group": ra["position_group"] == rb["position_group"],
-                "wins": {"a": sum(m["a_pct"] > m["b_pct"] for m in metrics),
-                         "b": sum(m["b_pct"] > m["a_pct"] for m in metrics)}}
+        sim = None
+        if both:
+            pa = np.array([m["a_pct"] for m in metrics], float) - 50
+            pb = np.array([m["b_pct"] for m in metrics], float) - 50
+            sim = round(float(pa @ pb / (np.linalg.norm(pa) * np.linalg.norm(pb) + 1e-9) * 100), 1)
+        ma, mb = int(ra["minutes"]), int(rb["minutes"])
+        warning = None
+        if max(ma, mb) >= 2.5 * max(min(ma, mb), 1):
+            warning = (f"Muestras muy distintas: {ma:,} min frente a {mb:,} min. ".replace(",", ".")
+                       + "Los percentiles del que tiene menos minutos son menos fiables.")
+        return {"a": self._compare_info(va_), "b": self._compare_info(vb_), "metrics": metrics,
+                "similarity": sim, "warning": warning,
+                "same_group": va_["base"]["position_group"] == vb_["base"]["position_group"],
+                "context": {"active": bool(ctx), "label": context_label(ctx, va_["base"]["competition"]),
+                            "filters": dict(ctx), "reference_mode": reference},
+                "wins": {"a": sum((m["a_pct"] or 0) > (m["b_pct"] or 0) for m in metrics) if both else None,
+                         "b": sum((m["b_pct"] or 0) > (m["a_pct"] or 0) for m in metrics) if both else None}}
+
+    def _compare_info(self, v: dict) -> dict:
+        b, r = v["base"], v["row"]
+        return {"player_id": int(b["player_id"]), "player": b["player"], "team": b["team"],
+                "competition": b["competition"], "position": position_es(b["position"]),
+                "position_group": b["position_group"], "minutes": int(r["minutes"]) if r is not None else 0,
+                "matches": int(r["matches"]) if r is not None else 0, "eligible": bool(v["eligible"]),
+                "min_minutes": self.context_min_minutes(v["ctx"], b["competition"])}
 
     # ------------------------------------------------------------------ equipos
     STYLE = [  # (columna, etiqueta, menos_es_mejor, unidad)
@@ -520,6 +680,94 @@ class DataService:
         tm = pd.DataFrame(rows)
         self.team_games = tm.merge(self.team_match.drop(columns=["opponent", "competition"]),
                                    on=["match_id", "team"], how="left")
+
+    def _build_context_table(self) -> None:
+        """Contexto de cada partido para cada equipo: campo, zona del rival y fase.
+
+        Ligas: zona del rival según la clasificación REAL final (1.º-6.º alta, 7.º-14.º media, resto baja).
+        Torneos: campo neutral (no se filtra por local), rival "alta" si llegó a cuartos, y fase.
+        """
+        g = self.team_games[["match_id", "team", "opponent", "competition", "venue"]].copy()
+        g["campo"] = g["venue"].str.lower()
+        stage = dict(zip(self.matches["match_id"], self.matches["competition_stage_name"]))
+        g["fase"] = np.where(g["match_id"].map(stage).eq("Group Stage"), "grupos", "eliminatorias")
+        tier = {}
+        for comp in g["competition"].unique():
+            if is_league(comp):
+                for row in self.league_table(comp):
+                    tier[(comp, row["team"])] = "alta" if row["pos"] <= 6 else "media" if row["pos"] <= 14 else "baja"
+            else:
+                ids = self.matches.loc[self.matches["competition_stage_name"].isin(
+                    ["Quarter-finals", "Semi-finals", "3rd Place Final", "Final"]), "match_id"]
+                qf = set(g.loc[g["match_id"].isin(ids) & g["competition"].eq(comp), "team"])
+                for t in g.loc[g["competition"] == comp, "team"].unique():
+                    tier[(comp, t)] = "alta" if t in qf else "resto"
+        g["rival"] = [tier.get((c, o)) for c, o in zip(g["competition"], g["opponent"])]
+        self.match_ctx = g
+
+    def _context_pairs(self, ctx: tuple) -> pd.DataFrame:
+        """(match_id, team, opponent) de los partidos que cumplen el filtro."""
+        g = self.match_ctx
+        mask = pd.Series(True, index=g.index)
+        for k, v in ctx:
+            if k == "campo":                       # en torneos el campo es neutral: no se filtra
+                mask &= (g["campo"] == v) | ~g["competition"].map(is_league)
+            elif k == "fase":                      # en ligas no hay fases
+                mask &= (g["fase"] == v) | g["competition"].map(is_league)
+            else:
+                mask &= g["rival"] == v
+        return g.loc[mask, ["match_id", "team", "opponent", "competition"]]
+
+    def context_min_minutes(self, ctx: tuple, competition: str) -> int:
+        """Mínimo de minutos en un contexto: el de la competición × la parte de partidos que entra en él."""
+        base = min_minutes(competition)
+        if not ctx:
+            return base
+        g = self.match_ctx[self.match_ctx["competition"] == competition]
+        share = (self._context_pairs(ctx).query("competition == @competition").groupby("team").size()
+                 / g.groupby("team").size()).median()
+        share = 0.0 if pd.isna(share) else float(share)
+        return int(max(round(base * share / 10) * 10, MIN_CONTEXT_MINUTES))
+
+    def pool_for(self, ctx: tuple = (), reference: str = "group") -> tuple[pd.DataFrame, pd.DataFrame]:
+        """(pool con percentiles, todas las filas) para un contexto y una referencia. Con caché."""
+        if not ctx and reference == "group":
+            return self.pool, self.all_rows
+        key = (ctx, reference)
+        with self._ctx_lock:
+            if key not in self._ctx_cache:
+                self._ctx_cache[key] = self._compute_pool(ctx, reference)
+                if len(self._ctx_cache) > 16:
+                    self._ctx_cache.popitem(last=False)
+            self._ctx_cache.move_to_end(key)
+            return self._ctx_cache[key]
+
+    def _compute_pool(self, ctx: tuple, reference: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+        if ctx:
+            pairs = self._context_pairs(ctx)
+            ok = set(zip(pairs["match_id"], pairs["team"]))
+            vs = set(zip(pairs["match_id"], pairs["opponent"]))     # tiros del rival = los que defiende
+            pm = self.player_match[[k in ok for k in zip(self.player_match["match_id"], self.player_match["team"])]]
+            rows = pd.concat([aggregate_players(part) for _, part in pm.groupby("competition")], ignore_index=True)
+            rows["player"] = rows["player"].str.replace("''", "'", regex=False)
+            # misma posición y equipo que en la temporada (para comparar con su grupo de siempre)
+            base = self.all_rows.set_index(["player_id", "competition"])
+            idx = list(zip(rows["player_id"], rows["competition"]))
+            rows = rows[[(p * 10 + self._comp_idx[c], c) in base.index for p, c in idx]].copy()
+            uid = [p * 10 + self._comp_idx[c] for p, c in zip(rows["player_id"], rows["competition"])]
+            for col in ("position", "position_group", "team"):
+                rows[col] = base.loc[list(zip(uid, rows["competition"])), col].to_numpy()
+            key_sh = list(zip(self.shots["match_id"], self.shots["team"]))
+            shots = self.shots[[k in ok for k in key_sh]]
+            own = self.own_on_target[[k in ok for k in zip(self.own_on_target["match_id"], self.own_on_target["team"])]]
+            ot = self.on_target[[k in vs for k in zip(self.on_target["match_id"], self.on_target["team"])]]
+            all_rows = self._finish(rows, shots, own, ot)
+            need = {c: self.context_min_minutes(ctx, c) for c in all_rows["competition"].unique()}
+        else:
+            all_rows, need = self.all_rows, MIN_MINUTES
+        pool = add_percentiles(all_rows, {**need, "default": MIN_MINUTES["default"]} if ctx else need,
+                               reference=reference)
+        return pool, all_rows
 
     def league_table(self, league: str) -> list[dict]:
         g = self.team_games[self.team_games["competition"] == league]

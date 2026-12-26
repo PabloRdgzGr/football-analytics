@@ -195,7 +195,7 @@ def shrink(pool: pd.DataFrame, col: str, keys: list[str]) -> pd.Series:
     return out
 
 
-def add_percentiles(df: pd.DataFrame, min_minutes: float | dict) -> pd.DataFrame:
+def add_percentiles(df: pd.DataFrame, min_minutes: float | dict, reference: str = "group") -> pd.DataFrame:
     """Percentiles (0-99) de todas las métricas, dentro de cada grupo de referencia y posición.
 
     1. Solo entran jugadores con al menos `min_minutes` (número o {competición: minutos}).
@@ -203,6 +203,9 @@ def add_percentiles(df: pd.DataFrame, min_minutes: float | dict) -> pd.DataFrame
     3. Percentil de Hazen: (rango - 0,5) / n, truncado. El máximo es 99 ("top 1 %"),
        nunca 100, y el mejor de un grupo pequeño no sale como perfecto.
     En las métricas donde menos es mejor (pérdidas, veces regateado) se invierte el orden.
+
+    `reference`: "group" compara con su grupo (4 ligas juntas / torneos juntos);
+    "league" solo con su propia competición.
     """
     if isinstance(min_minutes, dict):   # mínimo distinto por competición (torneos cortos)
         need = df["competition"].map(min_minutes).fillna(min_minutes.get("default", 900))
@@ -210,7 +213,8 @@ def add_percentiles(df: pd.DataFrame, min_minutes: float | dict) -> pd.DataFrame
         need = min_minutes
     pool = df[df["minutes"] >= need].copy()
     if "competition" in pool.columns:
-        pool["reference"] = pool["competition"].map(reference_group)
+        pool["reference"] = (pool["competition"] if reference == "league"
+                             else pool["competition"].map(reference_group))
         keys = ["reference", "position_group"]
     else:
         keys = ["position_group"]

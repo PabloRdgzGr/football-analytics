@@ -411,8 +411,7 @@ def aggregate_players(player_match: pd.DataFrame) -> pd.DataFrame:
     if "possession" in pm:
         # factor = 50 / posesión del rival, acotado para no exagerar partidos extremos
         factor = (50 / (100 - pm["possession"]).clip(lower=1)).clip(0.6, 1.6)
-        for m in POSSESSION_ADJUSTED:
-            pm[f"{m}_padj"] = pm[m] * factor
+        pm = pd.concat([pm, pd.DataFrame({f"{m}_padj": pm[m] * factor for m in POSSESSION_ADJUSTED})], axis=1)
     adj = [f"{m}_padj" for m in POSSESSION_ADJUSTED if f"{m}_padj" in pm]
     agg = pm.groupby("player_id").agg(
         minutes=("minutes", "sum"), matches=("match_id", "nunique"),
@@ -422,11 +421,10 @@ def aggregate_players(player_match: pd.DataFrame) -> pd.DataFrame:
     if "competition" in pm.columns:
         df = df.merge(pm.groupby("player_id")["competition"].first(), on="player_id")
     df["position_group"] = df["position"].map(position_group)
-    for m in COUNT_METRICS:
-        df[f"{m}_p90"] = df[m] / df["minutes"] * 90
-    for m in POSSESSION_ADJUSTED:
-        if f"{m}_padj" in df:
-            df[f"{m}_padj_p90"] = df[f"{m}_padj"] / df["minutes"] * 90
+    per90 = {f"{m}_p90": df[m] / df["minutes"] * 90 for m in COUNT_METRICS}
+    per90.update({f"{m}_padj_p90": df[f"{m}_padj"] / df["minutes"] * 90
+                  for m in POSSESSION_ADJUSTED if f"{m}_padj" in df})
+    df = pd.concat([df, pd.DataFrame(per90, index=df.index)], axis=1)
     # ratios (no por 90)
     df["pass_pct"] = (df["passes_completed"] / df["passes_attempted"].where(df["passes_attempted"] > 0) * 100).fillna(0)
     aerials = df["aerials_won"] + df["aerials_lost"]

@@ -113,6 +113,19 @@ def summary_text(bundle: dict) -> str:
     return " ".join(parts)
 
 
+def context_note(bundle: dict) -> str:
+    """Línea del informe que dice si está filtrado (p. ej. "Solo partidos de visitante · 1630 min")."""
+    c = bundle["player"].get("context") or {}
+    skipped = bundle.get("context_skipped")
+    if skipped:
+        return f"Filtro «{skipped['label']}» sin muestra suficiente: informe de temporada"
+    if c.get("active"):
+        return f"Solo partidos {c['label']} · {int(c['minutes'])} min en {c['matches']} partidos"
+    if c.get("reference_mode") == "league":
+        return "Percentiles solo frente a su competición"
+    return ""
+
+
 def _panel(fig, rect, title: str | None = None, subtitle: str | None = None, size: float = 11.5):
     x, y, w, h = rect
     fig.add_artist(FancyBboxPatch((x, y), w, h, transform=fig.transFigure,
@@ -138,6 +151,9 @@ def _header(fig, bundle: dict, page: int, subtitle: str, big: bool = True):
     fig.text(0.97, 0.938, "INFORME DE SCOUTING", fontsize=8.5, fontweight="bold",
              color=style.ACCENT, ha="right")
     fig.text(0.97, 0.912, f"{pr['role_label']} · {p['competition']}", fontsize=8.5, color=style.MUTED, ha="right")
+    note = context_note(bundle)
+    if note:
+        fig.text(0.97, 0.888, note, fontsize=8.5, color=style.ACCENT, ha="right")
     fig.text(0.03, 0.025, "football-analytics · Datos: StatsBomb Open Data", fontsize=7.5, color=style.MUTED)
     fig.text(0.97, 0.025, f"Página {page} de 2", fontsize=7.5, color=style.MUTED, ha="right")
 
@@ -436,6 +452,9 @@ def summary_png(bundle: dict, out_path: str) -> str:
     fig.text(0.04, 0.935, p["player"], fontsize=30, fontweight="bold", color=style.TEXT)
     fig.text(0.04, 0.895, f"{p['team']}  ·  {p['competition']}  ·  {p['position']}  ·  "
                           f"{p['minutes']} min en {p['matches']} partidos", fontsize=13, color=style.MUTED)
+    note = context_note(bundle)
+    if note:
+        fig.text(0.97, 0.935, note, fontsize=12, color=style.ACCENT, ha="right")
     group = PLURAL.get(pr["position_group"], pr["position_group"].lower())
 
     _panel(fig, (0.03, 0.08, 0.50, 0.78))

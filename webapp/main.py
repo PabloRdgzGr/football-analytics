@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from webapp.service import DataService  # noqa: E402
+from webapp.service import SCOPE_GROUPS, DataService, parse_context  # noqa: E402
 
 STATIC = Path(__file__).parent / "static"
 state: dict = {}
@@ -58,12 +58,26 @@ class ShotIn(BaseModel):
     assist_type: Literal["none", "pass", "cross", "through_ball", "cutback", "set_piece"] = "pass"
 
 
+# ---------- filtros de contexto (comunes a ficha, perfil, mapas, comparador e informe) ----------
+class Context:
+    """Filtros de la ficha: campo, zona del rival, fase de torneo y con quién se compara."""
+
+    def __init__(self,
+                 campo: Literal["local", "visitante"] | None = Query(None, description="Solo partidos de local o de visitante (ligas)"),
+                 rival: Literal["alta", "media", "baja", "resto"] | None = Query(
+                     None, description="Zona del rival: alta (1.º-6.º), media (7.º-14.º), baja (15.º+); en torneos alta = llegó a cuartos, resto"),
+                 fase: Literal["grupos", "eliminatorias"] | None = Query(None, description="Fase de torneo"),
+                 ref: Literal["grupo", "liga"] = Query("grupo", description="Comparar con su grupo (4 ligas / torneos) o solo con su liga")):
+        self.ctx = parse_context(campo, rival, fase)
+        self.reference = "league" if ref == "liga" else "group"
+
+
 # ---------- endpoints ----------
 @app.get("/api/meta", tags=["meta"])
 def meta():
     d = data()
     return {"leagues": d.leagues, "groups": d.groups, "metrics": d.metrics(), "min_minutes": 900, "min_minutes_tournaments": 270,
-            "version": _asset_version()}
+            "scope_groups": SCOPE_GROUPS, "version": _asset_version()}
 
 
 @app.get("/api/roles", tags=["jugadores"])
@@ -84,34 +98,43 @@ def buscar(q: str = "", liga: str | None = None, rol: str | None = None, limit: 
 
 
 @app.get("/api/jugadores/{player_id}", tags=["jugadores"])
-def ficha(player_id: int):
-    out = data().player(player_id)
+def ficha(player_id: int, c: Context = Depends()):
+    out = data().player(player_id, c.ctx, c.reference)
     if out is None:
         raise HTTPException(404, f"No hay ningún jugador {player_id} con minutos suficientes (900 en liga, 270 en torneos)")
     return out
 
 
 @app.get("/api/jugadores/{player_id}/perfil", tags=["jugadores"])
-def perfil(player_id: int):
+def perfil(player_id: int, c: Context = Depends()):
     """Métricas en contexto según su rol: tarjetas con valor, percentil y media de su posición."""
-    out = data().profile(player_id)
+    out = data().profile(player_id, c.ctx, c.reference)
     if out is None:
         raise HTTPException(404, f"No hay ningún jugador {player_id}")
     return out
 
 
 @app.get("/api/jugadores/{player_id}/tiros", tags=["jugadores"])
-def tiros(player_id: int):
-    return data().player_shots(player_id)
+def tiros(player_id: int, c: Context = Depends()):
+    return data().player_shots(player_id, c.ctx)
 
 
 @app.get("/api/jugadores/{player_id}/similares", tags=["jugadores"])
-def similares(player_id: int, n: int = Query(8, ge=1, le=30)):
-    return data().similar(player_id, n)
+def similares(player_id: int, n: int = Query(8, ge=1, le=30),
+               ambito: Literal["same", "other", "all", "league"] = Query(
+                   "same", description="same: mismo tipo de muestra (liga/torneo) · other: el otro tipo · all · league: su competición")):
+    """Perfiles parecidos de cualquier liga, con el parecido ajustado por la fiabilidad de cada muestra."""
+    return data().similar(player_id, n, ambito)
 
 
-def _report_response(player_id: int, kind: str) -> Response:
-    content = data().report(player_id, kind)
+@app.get("/api/jugadores/{player_id}/competiciones", tags=["jugadores"])
+def competiciones(player_id: int):
+    """Las competiciones en las que aparece el mismo jugador (p. ej. LaLiga 15/16 y Mundial 2022)."""
+    return data().other_competitions(player_id)
+
+
+def _report_response(player_id: int, kind: str, c: Context) -> Response:
+    content = data().report(player_id, kind, c.ctx, c.reference)
     if content is None:
         raise HTTPException(404, "Jugador no encontrado")
     name = unicodedata.normalize("NFKD", data()._row(player_id)["player"]).encode("ascii", "ignore").decode()
@@ -122,35 +145,37 @@ def _report_response(player_id: int, kind: str) -> Response:
 
 
 @app.get("/api/jugadores/{player_id}/informe.pdf", tags=["jugadores"])
-def informe_pdf(player_id: int):
+def informe_pdf(player_id: int, c: Context = Depends()):
     """Informe de scouting en PDF (2 páginas A4): resumen y detalle según su posición."""
-    return _report_response(player_id, "pdf")
+    return _report_response(player_id, "pdf", c)
 
 
 @app.get("/api/jugadores/{player_id}/informe.png", tags=["jugadores"])
-def informe(player_id: int):
+def informe(player_id: int, c: Context = Depends()):
     """Imagen resumen del informe (radar, gráfico de su posición y conclusión), lista para compartir."""
-    return _report_response(player_id, "png")
+    return _report_response(player_id, "png", c)
 
 
 @app.get("/api/jugadores/{player_id}/mapa-calor", tags=["jugadores"])
-def mapa_calor(player_id: int, tipo: Literal["touches", "defensive"] = "touches"):
-    """Rejilla de acciones por celdas de 5 yardas (ataque hacia la derecha)."""
-    if data().player(player_id) is None:
+def mapa_calor(player_id: int, tipo: Literal["touches", "defensive"] = "touches", c: Context = Depends()):
+    """Densidad de acciones (rejilla de 2 yardas suavizada; ataque hacia la derecha)."""
+    if data()._row(player_id) is None:
         raise HTTPException(404, f"No hay ningún jugador {player_id} con minutos suficientes (900 en liga, 270 en torneos)")
-    return data().heatmap(player_id, tipo)
+    return data().heatmap(player_id, tipo, c.ctx)
 
 
 @app.get("/api/jugadores/{player_id}/progresivos", tags=["jugadores"])
-def progresivos(player_id: int, tipo: Literal["pass", "carry"] = "pass"):
+def progresivos(player_id: int, tipo: Literal["pass", "carry"] = "pass", c: Context = Depends()):
     """Pases o conducciones progresivas con origen y destino."""
-    return data().progressive_actions(player_id, tipo)
+    if data()._row(player_id) is None:
+        raise HTTPException(404, f"No hay ningún jugador {player_id}")
+    return data().progressive_actions(player_id, tipo, c.ctx)
 
 
 @app.get("/api/comparar", tags=["jugadores"])
-def comparar(a: int, b: int):
-    """Compara dos jugadores con las métricas de la posición del primero (percentiles en su liga y posición)."""
-    out = data().compare(a, b)
+def comparar(a: int, b: int, c: Context = Depends()):
+    """Compara dos jugadores (de cualquier liga) con las métricas de la posición del primero, en el mismo contexto."""
+    out = data().compare(a, b, c.ctx, c.reference)
     if out is None:
         raise HTTPException(404, "Alguno de los dos jugadores no existe o no tiene minutos suficientes")
     return out

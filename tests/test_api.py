@@ -170,3 +170,95 @@ def test_similar_players_are_unique(client):
     sims = client.get(f"/api/jugadores/{pid}/similares", params={"n": 10}).json()
     ids = [s["player_id"] for s in sims]
     assert len(ids) == len(set(ids)) and pid not in ids
+
+
+# ---------------------------------------------------------------- filtros de contexto
+def _pid(client, q, liga=None):
+    params = {"q": q} | ({"liga": liga} if liga else {})
+    return client.get("/api/jugadores", params=params).json()[0]["player_id"]
+
+
+def test_context_home_away_split_adds_up(client):
+    pid = _pid(client, "vardy")
+    season = client.get(f"/api/jugadores/{pid}").json()
+    home = client.get(f"/api/jugadores/{pid}", params={"campo": "local"}).json()
+    away = client.get(f"/api/jugadores/{pid}", params={"campo": "visitante"}).json()
+    assert abs(home["minutes"] + away["minutes"] - season["minutes"]) <= 1
+    assert home["matches"] + away["matches"] == season["matches"]
+    assert home["kpis"][0]["value"] + away["kpis"][0]["value"] == season["kpis"][0]["value"]   # goles
+    assert away["context"]["active"] and away["context"]["label"] == "de visitante"
+    assert away["context"]["min_minutes"] < season["min_minutes"]          # mínimo proporcional
+    assert not season["context"]["active"]
+    shots = client.get(f"/api/jugadores/{pid}/tiros", params={"campo": "visitante"}).json()
+    assert len(shots) == away["kpis"][2]["value"]                           # mapa de tiros filtrado
+    heat_all = client.get(f"/api/jugadores/{pid}/mapa-calor").json()["total"]
+    heat_away = client.get(f"/api/jugadores/{pid}/mapa-calor", params={"campo": "visitante"}).json()["total"]
+    assert 0 < heat_away < heat_all                                         # mapa de calor filtrado
+
+
+def test_context_without_effect_is_identical(client):
+    # un filtro de torneo en un jugador de liga no cambia nada: mismos números y percentiles
+    pid = _pid(client, "messi", "LaLiga 15/16")
+    a = client.get(f"/api/jugadores/{pid}").json()
+    b = client.get(f"/api/jugadores/{pid}", params={"fase": "grupos"}).json()
+    assert [m["percentile"] for m in a["percentiles"]] == [m["percentile"] for m in b["percentiles"]]
+    assert a["minutes"] == b["minutes"]
+
+
+def test_context_rival_tier_and_small_groups(client):
+    pid = _pid(client, "kante")
+    top = client.get(f"/api/jugadores/{pid}/perfil", params={"rival": "alta"}).json()
+    assert top["context"]["label"] == "contra la zona alta" and top["context"]["eligible"]
+    assert all("season_value" in m for c in top["cards"] for m in c["metrics"])
+    # Messi en eliminatorias contra cuartofinalistas: grupo de comparación demasiado pequeño
+    wc = _pid(client, "messi", "Mundial 2022")
+    r = client.get(f"/api/jugadores/{wc}", params={"fase": "eliminatorias", "rival": "alta"}).json()
+    assert not r["context"]["eligible"] and r["context"]["reason"] == "pool"
+    assert all(m["percentile"] is None for m in r["percentiles"]) and r["minutes"] > 0
+    assert client.get(f"/api/jugadores/{wc}", params={"campo": "otro"}).status_code == 422
+
+
+def test_reference_league_only(client):
+    pid = _pid(client, "vardy")
+    grp = client.get(f"/api/jugadores/{pid}").json()
+    lg = client.get(f"/api/jugadores/{pid}", params={"ref": "liga"}).json()
+    assert grp["reference"] == "4 grandes ligas 15/16" and lg["reference"] == "Premier League 15/16"
+    assert lg["pool_size"] < grp["pool_size"]
+
+
+def test_compare_cross_league_with_context(client):
+    a, b = _pid(client, "messi", "LaLiga 15/16"), _pid(client, "kane")
+    r = client.get("/api/comparar", params={"a": a, "b": b, "rival": "alta"}).json()
+    assert r["a"]["competition"] != r["b"]["competition"]                  # ligas distintas
+    assert r["context"]["label"] == "contra la zona alta" and r["similarity"] is not None
+    full = client.get("/api/comparar", params={"a": a, "b": b}).json()
+    assert r["a"]["minutes"] < full["a"]["minutes"]
+    wc = _pid(client, "messi", "Mundial 2022")
+    assert "Muestras muy distintas" in client.get("/api/comparar", params={"a": a, "b": wc}).json()["warning"]
+
+
+def test_similar_players_reliability(client):
+    pid = _pid(client, "messi", "LaLiga 15/16")
+    same = client.get(f"/api/jugadores/{pid}/similares", params={"n": 10}).json()
+    assert same and all(s["competition"].endswith("15/16") for s in same)    # liga con liga por defecto
+    other = client.get(f"/api/jugadores/{pid}/similares", params={"n": 10, "ambito": "other"}).json()
+    assert other and all(not s["competition"].endswith("15/16") and s["minutes"] >= 450 for s in other)
+    assert all(s["similarity"] < s["similarity_raw"] and s["reliability"] == "baja" for s in other)
+
+
+def test_competition_scope_for_lists(client):
+    feat = client.get("/api/roles/defensa/destacados", params={"liga": "ligas", "limit": 30}).json()
+    assert all(f["competition"].endswith("15/16") for f in feat)
+    rk = client.get("/api/ranking", params={"metrica": "goals_p90", "liga": "selecciones"}).json()
+    assert rk and all(not r["competition"].endswith("15/16") for r in rk)
+    # el buscador sigue encontrando a cualquiera, con la competición elegida primero
+    hits = client.get("/api/jugadores", params={"q": "messi", "liga": "Mundial 2022"}).json()
+    assert hits[0]["competition"] == "Mundial 2022" and len({h["competition"] for h in hits}) == 2
+    comps = client.get(f"/api/jugadores/{hits[0]['player_id']}/competiciones").json()
+    assert {c["competition"] for c in comps} == {"LaLiga 15/16", "Mundial 2022"}
+
+
+def test_marseille_is_one_team(client):
+    teams = [t for t in client.get("/api/equipos").json() if t["competition"] == "Ligue 1 15/16"]
+    names = {t["team"] for t in teams}
+    assert "Marseille" not in names and "Olympique de Marseille" in names and len(names) == 20

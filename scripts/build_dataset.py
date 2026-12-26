@@ -47,6 +47,31 @@ OUT_DIR = ROOT / "data" / "processed"
 MIN_GRID_MINUTES = 600
 
 
+def canonical_team_names(tables: dict, matches: pd.DataFrame) -> int:
+    """Unifica los nombres de equipo de los eventos con los del calendario.
+
+    StatsBomb llama a veces de dos formas al mismo equipo en los eventos ("Marseille" y
+    "Olympique de Marseille"), lo que partía su temporada en dos. En cada partido, el
+    nombre de los eventos que no está en el calendario se cambia por el que falta.
+    """
+    names = {r.match_id: {r.home_team_home_team_name, r.away_team_away_team_name} for r in matches.itertuples()}
+    seen = {}
+    for name in ("players", "shots", "team_match", "network_nodes"):
+        for row in tables[name]:
+            seen.setdefault(row["match_id"], set()).add(row["team"])
+    alias = {}
+    for mid, ev in seen.items():
+        extra, missing = ev - names.get(mid, ev), names.get(mid, set()) - ev
+        if len(extra) == 1 and len(missing) == 1:
+            alias[(mid, next(iter(extra)))] = next(iter(missing))
+    for name in ("players", "shots", "team_match", "network_nodes", "network_edges"):
+        for row in tables[name]:
+            for col in ("team", "opponent"):
+                if col in row and (row["match_id"], row[col]) in alias:
+                    row[col] = alias[(row["match_id"], row[col])]
+    return len({v for v in alias.values()})
+
+
 def build(slug: str, workers: int) -> None:
     comp_id, season_id, label = COMPETITIONS[slug]
     matches = data.matches(comp_id, season_id)
@@ -62,6 +87,9 @@ def build(slug: str, workers: int) -> None:
         if i % 25 == 0 or i == len(ids):
             print(f"  {i}/{len(ids)} partidos · {time.time() - t0:.0f}s", flush=True)
 
+    fixed = canonical_team_names(tables, matches)
+    if fixed:
+        print(f"  nombres de equipo unificados con el calendario: {fixed}")
     out = OUT_DIR / slug
     out.mkdir(parents=True, exist_ok=True)
     pm = pd.DataFrame(tables["players"]).assign(competition=label)
@@ -71,12 +99,14 @@ def build(slug: str, workers: int) -> None:
     sh = pd.DataFrame(tables["shots"]).assign(competition=label)
     pm.to_parquet(out / "player_match.parquet", index=False)
     sh.to_parquet(out / "shots.parquet", index=False)
-    # rejillas de mapas de calor sumadas por temporada (jugador, tipo, celda)
-    grids = (pd.DataFrame(tables["grids"]).groupby(["player_id", "kind", "gx", "gy"], as_index=False)["n"].sum())
+    # rejillas de mapas de calor POR PARTIDO (para poder filtrar por local/visitante, rival...)
+    grids = pd.DataFrame(tables["grids"])
     # solo jugadores con minutos suficientes para salir en la web (ahorra espacio)
-    regulars = pm.groupby("player_id")["minutes"].sum().loc[lambda m: m >= MIN_GRID_MINUTES].index
+    min_grid = MIN_GRID_MINUTES if label.endswith("15/16") else 0
+    regulars = pm.groupby("player_id")["minutes"].sum().loc[lambda m: m >= min_grid].index
     grids = grids[grids["player_id"].isin(regulars)]
-    grids.astype({"gx": "int8", "gy": "int8", "n": "int32"}).to_parquet(out / "grids.parquet", index=False)
+    grids.astype({"match_id": "int32", "player_id": "int32", "kind": "category", "gx": "int8", "gy": "int8",
+                  "n": "int16"}).to_parquet(out / "grids.parquet", index=False)
     prog = pd.DataFrame(tables["progressive"]).round(1)
     prog.to_parquet(out / "progressive.parquet", index=False)
     pd.DataFrame(tables["team_match"]).assign(competition=label).to_parquet(out / "team_match.parquet", index=False)

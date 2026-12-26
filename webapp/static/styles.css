@@ -279,6 +279,31 @@ a.btn-ghost { display: inline-block; text-decoration: none; margin-left: 6px; }
 .ctx-legend i { display: inline-block; width: 18px; height: 6px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
 @media (max-width: 1100px) { .role-tiles { grid-template-columns: repeat(2, 1fr); } }
 
+
+/* ---------- filtros de contexto ---------- */
+.ctx-bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; }
+.ctx-bar:empty { display: none; }
+.ctx-group { display: flex; align-items: center; gap: 8px; }
+.ctx-group > span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ctx-status { flex-basis: 100%; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 9px; }
+.ctx-status b { color: var(--text); font-weight: 500; }
+.ctx-status.warn { color: #F2A65A; }
+.ctx-status .reset { margin-left: 8px; color: var(--accent); cursor: pointer; text-decoration: underline; background: none; border: 0; font: inherit; }
+.comp-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.comp-chip { font-size: 12.5px; padding: 5px 10px; border-radius: 999px; background: var(--panel-2); color: var(--muted);
+  text-decoration: none; border: 1px solid transparent; }
+.comp-chip.active { color: var(--text); border-color: var(--accent); }
+.comp-chip:hover { color: var(--text); }
+.delta { font-size: 11px; margin-left: 4px; }
+.delta.up { color: #86AE27; } .delta.down { color: #E8590C; }
+.rel { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; margin-left: 6px; vertical-align: 1px; }
+.rel.alta { background: rgba(134,174,39,.18); color: #B5DC3F; }
+.rel.media { background: rgba(91,107,140,.25); color: #A9B4CC; }
+.rel.baja { background: rgba(232,89,12,.16); color: #F2A65A; }
+.cmp-warning { color: #F2A65A; font-size: 13px; margin-top: 8px; }
+.radar-empty { padding: 60px 20px; text-align: center; color: var(--muted); }
+
 /* ---------- móvil ---------- */
 .grid > *, .card { min-width: 0; }               /* que ningún gráfico ensanche la página */
 @media (max-width: 700px) {
