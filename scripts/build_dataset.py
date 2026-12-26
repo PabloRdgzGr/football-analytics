@@ -3,6 +3,7 @@
 Uso:
     python scripts/build_dataset.py --comp premier-league-2015
     python scripts/build_dataset.py --comp all-2015            # las 4 ligas 15/16
+    python scripts/build_dataset.py --comp all                 # ligas + Euro 2024 + Mundial 2022
 
 Genera en data/processed/<slug>/:
     player_match.parquet  (una fila por jugador y partido)
@@ -37,7 +38,10 @@ COMPETITIONS = {
     "euro-2024": (55, 282, "Euro 2024"),
     "world-cup-2022": (43, 106, "Mundial 2022"),
 }
-GROUPS = {"all-2015": ["premier-league-2015", "la-liga-2015", "serie-a-2015", "ligue-1-2015"]}
+GROUPS = {
+    "all-2015": ["premier-league-2015", "la-liga-2015", "serie-a-2015", "ligue-1-2015"],
+    "all": ["premier-league-2015", "la-liga-2015", "serie-a-2015", "ligue-1-2015", "euro-2024", "world-cup-2022"],
+}
 
 OUT_DIR = ROOT / "data" / "processed"
 MIN_GRID_MINUTES = 600
@@ -61,6 +65,9 @@ def build(slug: str, workers: int) -> None:
     out = OUT_DIR / slug
     out.mkdir(parents=True, exist_ok=True)
     pm = pd.DataFrame(tables["players"]).assign(competition=label)
+    # posesión de su equipo en cada partido (para el ajuste por posesión)
+    poss = pd.DataFrame(tables["team_match"])[["match_id", "team", "possession"]]
+    pm = pm.merge(poss, on=["match_id", "team"], how="left")
     sh = pd.DataFrame(tables["shots"]).assign(competition=label)
     pm.to_parquet(out / "player_match.parquet", index=False)
     sh.to_parquet(out / "shots.parquet", index=False)

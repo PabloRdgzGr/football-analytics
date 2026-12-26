@@ -5,7 +5,9 @@ Fuente: https://github.com/statsbomb/open-data (licencia de uso no comercial).
 """
 from __future__ import annotations
 
+import gzip
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -22,23 +24,38 @@ _session = requests.Session()
 def _get_json(rel_path: str, cache: bool = True) -> list | dict:
     """Devuelve el JSON de StatsBomb, usando la copia local si existe.
 
-    Con cache=False no se guarda en disco (útil para ligas enteras: los
-    eventos se procesan y se descartan, y solo se guardan las tablas Parquet).
+    La caché se guarda comprimida (.json.gz, ~8 veces menos espacio), así que
+    reprocesar las ligas no vuelve a descargar nada. Si GitHub limita las
+    descargas (HTTP 429), se espera y se reintenta.
     """
-    local = RAW_DIR / rel_path
-    if local.exists():
-        return json.loads(local.read_text(encoding="utf-8"))
-    for attempt in range(3):
+    gz = RAW_DIR / (rel_path + ".gz")
+    if gz.exists():
+        with gzip.open(gz, "rt", encoding="utf-8") as f:
+            return json.load(f)
+    plain = RAW_DIR / rel_path
+    if plain.exists():
+        return json.loads(plain.read_text(encoding="utf-8"))
+    for attempt in range(6):
         try:
             resp = _session.get(f"{BASE_URL}/{rel_path}", timeout=60)
+            if resp.status_code == 429:
+                time.sleep(15 * (attempt + 1))
+                continue
             resp.raise_for_status()
             break
         except requests.RequestException:
-            if attempt == 2:
+            if attempt == 5:
                 raise
+            time.sleep(2 * (attempt + 1))
+    else:
+        resp.raise_for_status()
     if cache:
-        local.parent.mkdir(parents=True, exist_ok=True)
-        local.write_text(resp.text, encoding="utf-8")
+        # escritura atómica: si se interrumpe, no queda un archivo a medias en la caché
+        gz.parent.mkdir(parents=True, exist_ok=True)
+        tmp = gz.with_suffix(".gz.tmp")
+        with gzip.open(tmp, "wt", encoding="utf-8") as f:
+            f.write(resp.text)
+        tmp.replace(gz)
     return resp.json()
 
 
@@ -56,7 +73,7 @@ def events(match_id: int, cache: bool = True) -> list[dict]:
     return _get_json(f"events/{match_id}.json", cache=cache)
 
 
-def iter_events(match_ids: list[int], workers: int = 8, cache: bool = False):
+def iter_events(match_ids: list[int], workers: int = 8, cache: bool = True):
     """Descarga en paralelo y va entregando (match_id, eventos) según llegan."""
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(events, mid, cache): mid for mid in match_ids}

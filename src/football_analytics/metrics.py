@@ -38,7 +38,14 @@ COUNT_METRICS = [
     # defensa
     "pressures", "high_pressures", "recoveries", "tackles_won", "interceptions", "clearances",
     "blocks", "aerials_won", "aerials_lost", "dribbled_past", "fouls",
+    # porteros (las paradas y goles encajados se calculan desde la tabla de tiros)
+    "gk_claims", "gk_sweeper",
 ]
+
+# Acciones defensivas que se ajustan por posesión: se reescalan como si el rival
+# hubiera tenido el balón el 50 % del partido (si lo tuvo el 70 %, defendiste más).
+POSSESSION_ADJUSTED = ["tackles_won", "interceptions", "recoveries", "pressures", "high_pressures",
+                       "blocks", "clearances"]
 
 # Rejilla para mapas de calor: celdas de 2 x 2 yardas (60 x 40). El suavizado
 # (filtro gaussiano) se hace después, en la API, con un radio definido en yardas.
@@ -209,6 +216,10 @@ def match_player_stats(events: list[dict]) -> tuple[dict, dict, list]:
             s["dribbled_past"] += 1
         elif etype == "Foul Committed":
             s["fouls"] += 1
+        elif etype == "Goal Keeper":
+            gtype = ev["goalkeeper"].get("type", {}).get("name")
+            s["gk_claims"] += gtype in ("Collected", "Punch")      # centros atrapados o despejados de puños
+            s["gk_sweeper"] += gtype == "Keeper Sweeper"           # salidas como líbero
     return stats, grids, progressive
 
 
@@ -218,6 +229,8 @@ def match_tables(match_id: int, events: list[dict]) -> dict[str, list[dict]]:
     Es la unidad del pipeline: cada partido se procesa y se descarta, así se
     pueden recorrer ligas enteras sin cargar gigas de JSON en memoria.
     """
+    # las tandas de penaltis (periodo 5) no son parte del partido: ni goles, ni tiros, ni minutos
+    events = [ev for ev in events if ev.get("period", 1) < 5]
     mins = minutes_played(events)
     stats, grids, progressive = match_player_stats(events)
     positions = primary_positions(events)
@@ -232,6 +245,12 @@ def match_tables(match_id: int, events: list[dict]) -> dict[str, list[dict]]:
 
     shot_rows = []
     events_by_id = {ev["id"]: ev for ev in events}
+    # portero que recibe cada tiro: el evento "Goal Keeper" relacionado con el tiro
+    gk_of_shot = {}
+    for ev in events:
+        if ev["type"]["name"] == "Goal Keeper" and "player" in ev:
+            for rid in ev.get("related_events", []):
+                gk_of_shot[rid] = ev["player"]["id"]
     for ev in events:
         if ev["type"]["name"] != "Shot":
             continue
@@ -254,6 +273,7 @@ def match_tables(match_id: int, events: list[dict]) -> dict[str, list[dict]]:
             "technique": shot.get("technique", {}).get("name"),
             "play_pattern": ev.get("play_pattern", {}).get("name"),
             "under_pressure": bool(ev.get("under_pressure", False)),
+            "gk_id": gk_of_shot.get(ev["id"]),
             **shot_features(ev, events_by_id),
         })
     grid_rows = [{"match_id": match_id, "player_id": p, "kind": k, "gx": gx, "gy": gy, "n": n}
@@ -276,9 +296,15 @@ def aggregate_players(player_match: pd.DataFrame) -> pd.DataFrame:
     team = pm.sort_values("match_id").groupby("player_id")["team"].last()
     name = pm.groupby("player_id")["player"].first()
 
+    if "possession" in pm:
+        # factor = 50 / posesión del rival, acotado para no exagerar partidos extremos
+        factor = (50 / (100 - pm["possession"]).clip(lower=1)).clip(0.6, 1.6)
+        for m in POSSESSION_ADJUSTED:
+            pm[f"{m}_padj"] = pm[m] * factor
+    adj = [f"{m}_padj" for m in POSSESSION_ADJUSTED if f"{m}_padj" in pm]
     agg = pm.groupby("player_id").agg(
         minutes=("minutes", "sum"), matches=("match_id", "nunique"),
-        **{k: (k, "sum") for k in COUNT_METRICS},
+        **{k: (k, "sum") for k in COUNT_METRICS + adj},
     )
     df = agg.join(name).join(team).join(pos).reset_index()
     if "competition" in pm.columns:
@@ -286,6 +312,9 @@ def aggregate_players(player_match: pd.DataFrame) -> pd.DataFrame:
     df["position_group"] = df["position"].map(position_group)
     for m in COUNT_METRICS:
         df[f"{m}_p90"] = df[m] / df["minutes"] * 90
+    for m in POSSESSION_ADJUSTED:
+        if f"{m}_padj" in df:
+            df[f"{m}_padj_p90"] = df[f"{m}_padj"] / df["minutes"] * 90
     # ratios (no por 90)
     df["pass_pct"] = (df["passes_completed"] / df["passes_attempted"].where(df["passes_attempted"] > 0) * 100).fillna(0)
     aerials = df["aerials_won"] + df["aerials_lost"]

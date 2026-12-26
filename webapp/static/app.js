@@ -68,7 +68,7 @@ const runSearch = debounce(async () => {
   list.innerHTML = results.length
     ? results.map((p, i) => `<li data-i="${i}"><span class="who">${escapeHtml(p.player)}</span>
         <span class="where">${escapeHtml(p.team)} · ${escapeHtml(p.competition.replace(" 15/16", ""))}</span></li>`).join("")
-    : `<li class="where">Sin resultados (solo jugadores con ≥900 min)</li>`;
+    : `<li class="where">Sin resultados (solo jugadores con ≥900 min en liga o ≥270 en torneos)</li>`;
   list.hidden = false;
 }, 140);
 
@@ -108,10 +108,13 @@ async function loadPlayer(id) {
   document.title = `${p.player} · Football Analytics`;
   $("#p-name").textContent = p.player;
   $("#p-meta").innerHTML = `<a class="link" href="${teamHash(p.team, p.competition)}">${escapeHtml(p.team)}</a> · ${escapeHtml(p.competition)} · ${escapeHtml(p.position)} · ${p.minutes.toLocaleString("es-ES")} min en ${p.matches} partidos`;
-  $("#radar-sub").textContent = `vs. ${p.pool_size} ${p.position_group.toLowerCase()} de la ${p.competition} · mínimo ${p.min_minutes} min · valores por 90`;
+  const adjusted = p.percentiles.some((m) => m.metric.endsWith("*"));
+  $("#radar-sub").textContent = `vs. ${p.pool_size} ${p.position_group.toLowerCase()} de la ${p.competition} · mínimo ${p.min_minutes} min · valores por 90`
+    + (adjusted ? " · * ajustadas por posesión" : "");
   $("#p-kpis").innerHTML = p.kpis.map((k) =>
     `<div class="kpi"><b>${typeof k.value === "string" || Number.isInteger(k.value) ? k.value : fmt(k.value)}</b><span>${escapeHtml(k.label)}</span></div>`).join("");
   $("#p-conclusion").textContent = p.conclusion;
+  $("#p-download").href = `/api/jugadores/${p.player_id}/informe.png`;
   // en defensas y mediocentros el mapa de calor dice más que el de tiros: se sube arriba
   const attacking = ["Delanteros", "Extremos", "Mediapuntas"].includes(p.position_group);
   const [shotCard, heatCard] = [$("#card-shots"), $("#card-heat")];
@@ -173,7 +176,7 @@ function drawRadar(pcts) {
     .attr("fill", "transparent")
     .on("mousemove", (ev, d) => showTip(
       `<b>${d.metric}</b><br>${d.unit === "%" ? fmt(d.value, 1) + " %" : fmt(d.value, 2) + " por 90"}<br>
-      <span class="t-muted">Percentil ${d.percentile} · ${d.group}${d.lower_is_better ? " · menos es mejor" : ""}</span>`, ev))
+      <span class="t-muted">Percentil ${d.percentile} · ${d.group}${d.lower_is_better ? " · menos es mejor" : ""}${d.metric.endsWith("*") ? "<br>Ajustada por posesión: como si el rival tuviera el balón el 50 %" : ""}</span>`, ev))
     .on("mouseleave", hideTip);
 
   g.append("circle").attr("r", r0 - 4).attr("fill", C.panel);
@@ -828,8 +831,8 @@ function drawNetwork(sel, net, team, col) {
     .on("mousemove", (ev, e) => showTip(`${escapeHtml(nodes.get(e.a).player)} ↔ ${escapeHtml(nodes.get(e.b).player)}<br><b>${e.n}</b> pases`, ev))
     .on("mouseleave", hideTip);
   const g = P.svg.append("g").selectAll("g").data(net.nodes).join("g")
-    .attr("transform", (n) => `translate(${P.px(n.x, n.y)})`).style("cursor", "pointer")
-    .on("click", (ev, n) => { location.hash = `#/jugador/${n.player_id}`; })
+    .attr("transform", (n) => `translate(${P.px(n.x, n.y)})`).style("cursor", (n) => (n.uid ? "pointer" : "default"))
+    .on("click", (ev, n) => { if (n.uid) location.hash = `#/jugador/${n.uid}`; })
     .on("mousemove", (ev, n) => showTip(`<b>${escapeHtml(n.player)}</b><br>${n.touches} pases y recepciones`, ev)).on("mouseleave", hideTip);
   g.append("circle").attr("r", (n) => 9 + 9 * Math.sqrt(n.touches / maxT)).attr("fill", C.panel).attr("stroke", col).attr("stroke-width", 2.5);
   g.append("text").attr("text-anchor", "middle").attr("dominant-baseline", "central").attr("fill", C.text)
@@ -963,7 +966,7 @@ window.addEventListener("hashchange", route);
   }
   state.meta.groups.forEach((g) => $("#rk-group").add(new Option(g, g)));
   state.meta.metrics.forEach((m) => $("#rk-metric").add(
-    new Option(`${m.label}${m.unit === "%" ? "" : " por 90"}${m.lower_is_better ? " (menos es mejor)" : ""}`, m.key)));
+    new Option(`${m.label.replace("*", "")}${m.unit === "%" ? "" : " por 90"}${m.label.endsWith("*") ? " (ajust. posesión)" : ""}${m.lower_is_better ? " (menos es mejor)" : ""}`, m.key)));
   if (!location.hash) {
     const [first] = await api("/api/jugadores?q=vardy&limit=1");
     location.hash = `#/jugador/${first.player_id}`;

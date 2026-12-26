@@ -1,6 +1,6 @@
 # ⚽ Football Analytics — de los datos de eventos a la conclusión
 
-Pipeline de análisis de fútbol en Python que procesa **más de 1.500 partidos** con datos de eventos de StatsBomb (Premier League, LaLiga, Serie A y Ligue 1 15/16) y genera informes de scouting: **radar de percentiles por posición**, **mapa de tiros con xG**, **conclusión automática** y **búsqueda de jugadores similares entre ligas**.
+Pipeline de análisis de fútbol en Python que procesa **más de 1.600 partidos** con datos de eventos de StatsBomb (Premier League, LaLiga, Serie A y Ligue 1 15/16, Euro 2024 y Mundial 2022) y genera informes de scouting: **radar de percentiles por posición**, **mapa de tiros con xG**, **conclusión automática** y **búsqueda de jugadores similares entre ligas**.
 
 Incluye un **modelo de xG propio** (XGBoost con restricciones monótonas) entrenado con 37.488 tiros y la posición de defensores y portero en cada disparo, que **iguala al xG oficial de StatsBomb** en datos de test.
 
@@ -18,9 +18,13 @@ Se abre sola en el navegador (`http://127.0.0.1:8000`):
 - **Jugadores:** buscador con autocompletado, **radar de percentiles adaptado a cada posición**, **mapas de calor** (toques y acciones defensivas) y flechas de pases y conducciones progresivas, mapa de tiros (xG propio o de StatsBomb en cada tiro), goles vs. xG acumulados durante la temporada, conclusión automática y jugadores similares de cualquier liga.
 - **Equipos:** clasificación real frente a la **esperada (xPts)**, ficha de cada equipo con su **estilo de juego** (posesión, PPDA, field tilt, verticalidad, altura defensiva), por dónde ataca, evolución del xG partido a partido, partidos y plantilla.
 - **Partidos:** marcador con probabilidades de victoria según las ocasiones, **carrera de xG** minuto a minuto, mapa de tiros de los dos equipos, estadísticas comparadas y **redes de pases**.
-- **Comparador:** dos jugadores cara a cara, con los radares superpuestos, quién gana cada métrica y un índice de parecido de perfil (por ejemplo, Kanté y Busquets salen como perfiles opuestos: destructor frente a organizador).
+- **Comparador:** dos jugadores cara a cara, con los radares superpuestos, quién gana cada métrica y un índice de parecido de perfil (por ejemplo, Kanté e Idrissa Gueye salen con un 84 de parecido, y Busquets y Kroos con un 76).
 - **Ranking:** los mejores por 90 minutos en cualquier métrica, filtrando por liga y posición.
 - **Simulador de xG:** colocas un tiro en el campo, ajustas defensores, portero y tipo de asistencia, y el modelo calcula al momento la probabilidad de gol **y explica por qué** (valores SHAP: cuánto suma o resta cada variable respecto al tiro medio).
+
+Desde la ficha de cualquier jugador se puede **descargar su informe en PNG**, listo para compartir. La web está adaptada a **móvil**.
+
+**Competiciones:** Premier League, LaLiga, Serie A y Ligue 1 2015/16 (mínimo 900 minutos), y **Euro 2024 y Mundial 2022** (mínimo 270 minutos, tres partidos completos). Un jugador que aparece en varias (Messi en LaLiga 15/16 y en el Mundial 2022) tiene una ficha para cada una. Las tandas de penaltis no cuentan como parte del partido.
 
 La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs`.
 
@@ -56,6 +60,7 @@ La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs
 | `percentiles.py` | Plantillas de radar por posición y percentiles por liga y posición (con métricas invertidas) |
 | `similarity.py` | Jugadores similares (similitud del coseno sobre el perfil de percentiles) |
 | `insights.py` | Conclusión automática en lenguaje natural |
+| `goalkeepers.py` | Modelo de xG a puerta y goles evitados de cada portero |
 | `teams.py` | Estilo de juego por partido (posesión, PPDA, field tilt…), redes de pases y puntos esperados (xPts) |
 | `xg/` | Modelo de xG propio: variables con freeze frames, entrenamiento, evaluación y gráficos |
 | `viz/` | Radar de percentiles, mapa de tiros e informe completo (tema oscuro) |
@@ -72,7 +77,13 @@ A un central no se le mide por sus goles. Cada grupo de posición tiene su propi
 | **Laterales** | centros, pases al área, xA, regates · % de pase, pases progresivos, conducciones progresivas · entradas, intercepciones, presiones, duelos aéreos, veces regateado ↓ |
 | **Centrales** | % de pase, pases progresivos, pases largos, conducciones progresivas · duelos aéreos y % ganados, entradas, intercepciones, despejes, bloqueos, recuperaciones, veces regateado ↓ |
 
-↓ = menos es mejor (el percentil se invierte). La conclusión automática también cambia: en atacantes habla de definición frente al xG; en defensas y mediocentros, de sus dos puntos fuertes y su margen de mejora.
+| **Porteros** | goles evitados, % de paradas, paradas · salidas a centros, salidas de líbero · % de pase, pases largos, pases progresivos |
+
+↓ = menos es mejor (el percentil se invierte).
+
+**Ajuste por posesión.** Un defensa del Barça (68 % de posesión) defiende muchos menos minutos que uno de un equipo que no tiene el balón, así que sus entradas o intercepciones "en bruto" le penalizan. Las acciones defensivas de cada partido (entradas, intercepciones, recuperaciones, presiones, despejes y bloqueos) se reescalan como si el rival hubiera tenido el balón el 50 % del tiempo (`× 50 / posesión del rival`, acotado entre 0,6 y 1,6). Con el ajuste, Busquets pasa de 2,15 a 3,21 entradas por 90 (percentil 97), y Kanté, cuyo Leicester apenas tenía el balón, baja de 2,89 a 2,54. En la web van marcadas con *.
+
+**Porteros: goles evitados.** Un segundo modelo, de **xG a puerta**, estima la probabilidad de gol de cada tiro que va entre los tres palos (12.394 tiros; log loss 0,472 frente a 0,606 sin modelo). *Goles evitados = goles que debería haber encajado según ese modelo − goles encajados.* Oblak (+5,5 y 83 % de paradas) y Keylor Navas (+6,0) salen entre los mejores de 2015/16. Hay una limitación: StatsBomb Open Data no dice a qué parte de la portería va el tiro, así que no es un "post-shot xG" completo y los goles evitados son orientativos. La conclusión automática también cambia: en atacantes habla de definición frente al xG; en defensas y mediocentros, de sus dos puntos fuertes y su margen de mejora.
 
 ![Ficha de un central: Virgil van Dijk](docs/img/web-defensa.png)
 
@@ -102,6 +113,8 @@ El xG (*expected goals*) estima la probabilidad de que un tiro acabe en gol. En 
 | xG oficial de StatsBomb (referencia) | 0,250 | 0,071 | 0,818 |
 
 Para comprobar que generaliza, también se entrena con 3 ligas y se evalúa en la cuarta (LaLiga, nunca vista): log loss 0,256, prácticamente igual que el de StatsBomb (0,256).
+
+**La prueba de fuego: otra época y selecciones nacionales.** Entrenado solo con las ligas 2015/16 y evaluado en la **Euro 2024 y el Mundial 2022** (2.734 tiros nunca vistos, 7-8 años después), el modelo propio **supera al xG oficial de StatsBomb**: log loss 0,2463 frente a 0,2468 y ROC AUC 0,806 frente a 0,804.
 
 **Un modelo preciso no basta: tiene que ser lógico.** Al probar el simulador se vio que la primera versión de XGBoost, aunque acertaba igual de bien, a veces *bajaba* el xG al acercarse a portería: los árboles aprenden "escalones" donde hay pocos datos. Se corrigió así:
 
@@ -145,8 +158,8 @@ pip install -r requirements.txt
 ## Uso
 
 ```bash
-# 1. Procesar datos (≈2 min para las 4 ligas; guarda Parquet en data/processed/)
-python scripts/build_dataset.py --comp all-2015
+# 1. Procesar datos (las 4 ligas + Euro 2024 + Mundial 2022; guarda Parquet en data/processed/)
+python scripts/build_dataset.py --comp all
 
 # 2. Informe de un jugador
 python scripts/player_report.py --comp la-liga-2015 --player "Neymar"
@@ -158,7 +171,7 @@ python scripts/similar_players.py --player "Kanté"
 python scripts/train_xg.py
 ```
 
-Competiciones disponibles: `premier-league-2015`, `la-liga-2015`, `serie-a-2015`, `ligue-1-2015`, `all-2015`, `euro-2024`, `world-cup-2022`, `bundesliga-2023-leverkusen`.
+Competiciones disponibles: `premier-league-2015`, `la-liga-2015`, `serie-a-2015`, `ligue-1-2015`, `euro-2024`, `world-cup-2022`, o los grupos `all-2015` (4 ligas) y `all` (todo). Los eventos descargados se guardan comprimidos en `data/raw/`, así que reprocesar no vuelve a descargar nada.
 
 ### Ejemplo: jugadores similares a N'Golo Kanté (Leicester 15/16)
 
@@ -197,6 +210,8 @@ football-analytics/
 - [x] Fase 1: pipeline de eventos, percentiles, radar, mapa de tiros, similares
 - [x] Fase 2: modelo de xG propio con freeze frames, validado frente al xG de StatsBomb
 - [x] Fase 3: API REST (FastAPI) y web interactiva
+- [x] Ajuste por posesión de las métricas defensivas y radar de porteros (goles evitados)
+- [x] Euro 2024 y Mundial 2022, informe descargable y versión móvil
 - [ ] Despliegue público (demo online)
 - [ ] Módulos: Leverkusen invicto 23/24, evolución de Messi 2004–2021, rendimiento vs. valor de mercado
 

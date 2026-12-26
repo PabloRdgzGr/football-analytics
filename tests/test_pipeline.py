@@ -105,7 +105,7 @@ def test_lower_is_better_metrics_are_inverted():
 def test_position_templates_have_12_metrics():
     from football_analytics.percentiles import METRICS, TEMPLATES
     for group, tmpl in TEMPLATES.items():
-        assert len(tmpl) == 12, group
+        assert len(tmpl) == (8 if group == "Porteros" else 12), group
         assert all(col in METRICS for col, _ in tmpl)
 
 

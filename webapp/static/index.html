@@ -16,7 +16,7 @@
       <span class="brand-mark">⚽</span>
       <div>
         <div class="brand-name">Football <span>Analytics</span></div>
-        <div class="brand-sub">StatsBomb · 4 ligas 15/16 · 1.517 partidos</div>
+        <div class="brand-sub">StatsBomb · 4 ligas 15/16 · Euro 2024 · Mundial 2022</div>
       </div>
     </div>
     <nav class="tabs" role="tablist">
@@ -40,6 +40,7 @@
         <div>
           <h1 id="p-name">—</h1>
           <button class="btn-ghost" id="p-compare">⇄ Comparar</button>
+          <a class="btn-ghost" id="p-download" download>⬇ Descargar informe</a>
           <p id="p-meta" class="muted"></p>
         </div>
         <div class="kpis" id="p-kpis"></div>
@@ -188,7 +189,7 @@
             <th class="num">xG</th><th class="num">xGC</th><th class="num">xPts</th></tr></thead><tbody id="t-games"></tbody></table></div>
         </article>
         <article class="card">
-          <header class="card-head"><h2>Plantilla</h2><p class="muted">Jugadores con ≥900 minutos · clic para ver su ficha</p></header>
+          <header class="card-head"><h2>Plantilla</h2><p class="muted">Jugadores con minutos suficientes · clic para ver su ficha</p></header>
           <table class="table compact"><thead><tr><th>Jugador</th><th>Posición</th><th class="num">Min</th><th class="num">Goles</th>
             <th class="num">xG</th><th class="num">xA</th></tr></thead><tbody id="t-squad"></tbody></table>
         </article>
@@ -227,7 +228,7 @@
         <header class="card-head row">
           <div>
             <h2>Ranking por 90 minutos</h2>
-            <p class="muted">Mínimo 900 minutos · haz clic en un jugador para abrir su ficha</p>
+            <p class="muted">Mínimo 900 minutos en liga y 270 en torneos · haz clic en un jugador para abrir su ficha</p>
           </div>
           <div class="filters">
             <select id="rk-metric" aria-label="Métrica"></select>

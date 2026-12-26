@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -61,7 +61,7 @@ class ShotIn(BaseModel):
 @app.get("/api/meta", tags=["meta"])
 def meta():
     d = data()
-    return {"leagues": d.leagues, "groups": d.groups, "metrics": d.metrics(), "min_minutes": 900,
+    return {"leagues": d.leagues, "groups": d.groups, "metrics": d.metrics(), "min_minutes": 900, "min_minutes_tournaments": 270,
             "version": _asset_version()}
 
 
@@ -74,7 +74,7 @@ def buscar(q: str = "", liga: str | None = None, limit: int = Query(12, ge=1, le
 def ficha(player_id: int):
     out = data().player(player_id)
     if out is None:
-        raise HTTPException(404, f"No hay ningún jugador {player_id} con ≥900 minutos")
+        raise HTTPException(404, f"No hay ningún jugador {player_id} con minutos suficientes (900 en liga, 270 en torneos)")
     return out
 
 
@@ -88,11 +88,23 @@ def similares(player_id: int, n: int = Query(8, ge=1, le=30)):
     return data().similar(player_id, n)
 
 
+@app.get("/api/jugadores/{player_id}/informe.png", tags=["jugadores"])
+def informe(player_id: int):
+    """Informe del jugador en PNG (radar + mapa de tiros + conclusión), listo para compartir."""
+    png = data().report_png(player_id)
+    if png is None:
+        raise HTTPException(404, "Jugador no encontrado")
+    name = data()._row(player_id)["player"]
+    slug = "".join(c if c.isalnum() else "-" for c in name.lower()).strip("-")
+    return Response(png, media_type="image/png",
+                    headers={"Content-Disposition": f'attachment; filename="informe-{slug}.png"'})
+
+
 @app.get("/api/jugadores/{player_id}/mapa-calor", tags=["jugadores"])
 def mapa_calor(player_id: int, tipo: Literal["touches", "defensive"] = "touches"):
     """Rejilla de acciones por celdas de 5 yardas (ataque hacia la derecha)."""
     if data().player(player_id) is None:
-        raise HTTPException(404, f"No hay ningún jugador {player_id} con ≥900 minutos")
+        raise HTTPException(404, f"No hay ningún jugador {player_id} con minutos suficientes (900 en liga, 270 en torneos)")
     return data().heatmap(player_id, tipo)
 
 
@@ -107,7 +119,7 @@ def comparar(a: int, b: int):
     """Compara dos jugadores con las métricas de la posición del primero (percentiles en su liga y posición)."""
     out = data().compare(a, b)
     if out is None:
-        raise HTTPException(404, "Alguno de los dos jugadores no existe o no llega a 900 minutos")
+        raise HTTPException(404, "Alguno de los dos jugadores no existe o no tiene minutos suficientes")
     return out
 
 

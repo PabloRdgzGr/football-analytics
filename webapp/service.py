@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from football_analytics.goalkeepers import add_goalkeeper_metrics, goalkeeper_table, on_target_shots
 from football_analytics.insights import conclusion
 from football_analytics.metrics import position_es
 from scipy.ndimage import gaussian_filter
@@ -25,7 +26,11 @@ from football_analytics.xg.model import GK_TYPICAL_DIST, design_matrix, explain_
 from football_analytics.xg.plots import synthetic_shots
 
 ROOT = Path(__file__).resolve().parents[1]
-MIN_MINUTES = 900
+MIN_MINUTES = {"default": 900, "Euro 2024": 270, "Mundial 2022": 270}   # torneos: 3 partidos completos
+
+
+def min_minutes(competition: str) -> int:
+    return MIN_MINUTES.get(competition, MIN_MINUTES["default"])
 
 
 def _norm(s: str) -> str:
@@ -53,17 +58,17 @@ class DataService:
         files = sorted(folder.glob("*/players.parquet"))
         if not files:
             raise RuntimeError(
-                "No hay datos procesados. Ejecuta antes: python scripts/build_dataset.py --comp all-2015"
+                "No hay datos procesados. Ejecuta antes: python scripts/build_dataset.py --comp all"
             )
         players = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
         players["player"] = players["player"].str.replace("''", "'", regex=False)  # "N''Golo" en los datos
-        self.pool = add_percentiles(players, MIN_MINUTES)
-        self.pool = self.pool[self.pool["position_group"] != "Porteros"].reset_index(drop=True)
-        self.pool["search"] = self.pool["player"].map(_norm) + " " + self.pool["team"].map(_norm)
 
-        self.grids = pd.concat([pd.read_parquet(f.parent / "grids.parquet") for f in files], ignore_index=True)
-        self.progressive = pd.concat([pd.read_parquet(f.parent / "progressive.parquet") for f in files],
-                                     ignore_index=True)
+        # rejillas y acciones progresivas, con su competición (un jugador puede estar en varias)
+        label = {f.parent: pd.read_parquet(f, columns=["competition"])["competition"].iloc[0] for f in files}
+        self.grids = pd.concat([pd.read_parquet(f.parent / "grids.parquet").assign(competition=label[f.parent])
+                                for f in files], ignore_index=True)
+        self.progressive = pd.concat([pd.read_parquet(f.parent / "progressive.parquet").assign(competition=label[f.parent])
+                                      for f in files], ignore_index=True)
         shots = pd.concat([pd.read_parquet(f.parent / "shots.parquet") for f in files], ignore_index=True)
         matches = pd.concat([pd.read_parquet(f.parent / "matches.parquet") for f in files], ignore_index=True)
         self.model, self.columns = load_xgboost(root / "models")
@@ -79,17 +84,30 @@ class DataService:
         self.net_edges = pd.concat([pd.read_parquet(f.parent / "network_edges.parquet") for f in files],
                                    ignore_index=True)
         shots["opponent"] = np.where(shots["team"] == shots["home"], shots["away"], shots["home"])
+        # porteros: xG a puerta y goles evitados (necesita los tiros, por eso va aquí)
+        xgot_model, xgot_cols = load_xgboost(root / "models" / "xgot")
+        ot = on_target_shots(shots)
+        ot["xgot"] = xgot_model.predict_proba(design_matrix(ot, xgot_cols))[:, 1]
+        players = add_goalkeeper_metrics(players, goalkeeper_table(ot))
+        self.pool = add_percentiles(players, MIN_MINUTES)
+        # id único por jugador Y competición (Messi está en LaLiga 15/16 y en el Mundial 2022)
+        comp_idx = {c: i for i, c in enumerate(sorted(self.pool["competition"].unique()))}
+        self.pool["raw_id"] = self.pool["player_id"]
+        self.pool["player_id"] = self.pool["raw_id"] * 10 + self.pool["competition"].map(comp_idx)
+        self._uid = dict(zip(zip(self.pool["raw_id"], self.pool["competition"]), self.pool["player_id"]))
+        self.pool["search"] = self.pool["player"].map(_norm) + " " + self.pool["team"].map(_norm)
         self.shots = shots
         self._build_match_table()
 
     # ---------- consultas ----------
     @cached_property
     def leagues(self) -> list[str]:
-        return sorted(self.pool["competition"].unique().tolist())
+        comps = self.pool["competition"].unique().tolist()
+        return sorted(comps, key=lambda c: (not c.endswith("15/16"), c))   # ligas primero, luego torneos
 
     @cached_property
     def groups(self) -> list[str]:
-        order = ["Delanteros", "Extremos", "Mediapuntas", "Centrocampistas", "Laterales", "Centrales"]
+        order = ["Delanteros", "Extremos", "Mediapuntas", "Centrocampistas", "Laterales", "Centrales", "Porteros"]
         return [g for g in order if g in set(self.pool["position_group"])]
 
     def search(self, q: str, league: str | None, limit: int) -> list[dict]:
@@ -113,7 +131,7 @@ class DataService:
         if row is None:
             return None
         pct = player_percentiles(self.pool, player_id)
-        pshots = self.shots[self.shots["player_id"] == player_id]
+        pshots = self._of(self.shots, row)
         np_shots = pshots[pshots["shot_type"] != "Penalty"]
         pct_out = pct.copy()
         pct_out["metric"] = pct_out["metric"].str.replace("\n", " ")
@@ -129,7 +147,7 @@ class DataService:
             "matches": int(row["matches"]),
             "pool_size": int(((self.pool["competition"] == row["competition"])
                               & (self.pool["position_group"] == row["position_group"])).sum()),
-            "min_minutes": MIN_MINUTES,
+            "min_minutes": min_minutes(row["competition"]),
             "percentiles": _records(pct_out),
             "kpis": self._kpis(row, pshots, np_shots),
             "conclusion": conclusion(pshots, pct, row["position_group"]),
@@ -166,6 +184,15 @@ class DataService:
                 {"value": n(row["interceptions"]), "label": "Intercepciones"},
                 {"value": round(float(row["xa"]), 1), "label": "xA"},
             ]
+        if group == "Porteros":
+            gp = float(row["goals_prevented"])
+            return [
+                {"value": f"{gp:+.1f}".replace(".", ","), "label": "Goles evitados (xG a puerta)"},
+                {"value": round(float(row["save_pct"]), 1), "label": "% de paradas"},
+                {"value": n(row["saves"]), "label": f"Paradas de {n(row['sot_faced'])} tiros a puerta"},
+                {"value": n(row["gk_claims"]), "label": "Salidas a centros"},
+                {"value": round(float(row["pass_pct"]), 1), "label": "% de pase"},
+            ]
         return [  # centrales
             {"value": n(row["aerials_won"]), "label": "Duelos aéreos ganados"},
             {"value": round(float(row["aerial_pct"]), 1), "label": "% aéreos ganados"},
@@ -179,9 +206,29 @@ class DataService:
     ZONE_Y = [0, 18, 30, 50, 62, 80]
     SMOOTH_YARDS = 4.0   # radio (sigma) del suavizado gaussiano, en yardas
 
+    @staticmethod
+    def _of(df: pd.DataFrame, row: pd.Series) -> pd.DataFrame:
+        """Filas de una tabla que son de este jugador en esta competición."""
+        return df[(df["player_id"] == row["raw_id"]) & (df["competition"] == row["competition"])]
+
+    def report_png(self, player_id: int) -> bytes | None:
+        """Informe en imagen (el mismo que genera scripts/player_report.py)."""
+        import tempfile
+
+        from football_analytics.viz import player_report
+        row = self._row(player_id)
+        if row is None:
+            return None
+        pct = player_percentiles(self.pool, player_id)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "informe.png"
+            player_report(row, pct, self._of(self.shots, row), min_minutes(row["competition"]), str(out))
+            return out.read_bytes()
+
     def heatmap(self, player_id: int, kind: str) -> dict:
         """Densidad suavizada (rejilla de 2 yardas + filtro gaussiano) y reparto por zonas."""
-        g = self.grids[(self.grids["player_id"] == player_id) & (self.grids["kind"] == kind)]
+        g = self._of(self.grids, self._row(player_id))
+        g = g[g["kind"] == kind]
         grid = np.zeros((GRID_Y, GRID_X), dtype=float)
         grid[g["gy"].to_numpy(), g["gx"].to_numpy()] = g["n"].to_numpy()
         total = float(grid.sum())
@@ -202,11 +249,16 @@ class DataService:
                 "density": np.round(density, 3).tolist(), "zones": zones, "thirds": thirds, "lanes": lanes}
 
     def progressive_actions(self, player_id: int, kind: str) -> list[dict]:
-        df = self.progressive[(self.progressive["player_id"] == player_id) & (self.progressive["kind"] == kind)]
+        df = self._of(self.progressive, self._row(player_id))
+        df = df[df["kind"] == kind]
         return _records(df[["x", "y", "end_x", "end_y"]])
 
     def player_shots(self, player_id: int) -> list[dict]:
-        df = self.shots[(self.shots["player_id"] == player_id) & (self.shots["shot_type"] != "Penalty")]
+        row = self._row(player_id)
+        if row is None:
+            return []
+        df = self._of(self.shots, row)
+        df = df[df["shot_type"] != "Penalty"]
         cols = ["x", "y", "xg", "xg_model", "is_goal", "outcome", "body_part", "minute",
                 "opponent", "date", "assist_type", "defenders_in_cone"]
         return _records(df[cols])
@@ -420,6 +472,7 @@ class DataService:
             # combinar A→B y B→A en una sola arista
             e["a"], e["b"] = e[["passer", "recipient"]].min(axis=1), e[["passer", "recipient"]].max(axis=1)
             e = e.groupby(["a", "b"], as_index=False)["n"].sum()
+            nodes = nodes.assign(uid=[self._uid.get((pid, home["competition"])) for pid in nodes["player_id"]])
             nets[side["team"]] = {"nodes": _records(nodes.drop(columns=["match_id", "team"])),
                                   "edges": _records(e)}
         side = lambda r: {  # noqa: E731

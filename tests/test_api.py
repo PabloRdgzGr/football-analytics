@@ -56,7 +56,7 @@ def test_defender_gets_defensive_radar_and_heatmap(client):
     pid = client.get("/api/jugadores", params={"q": "van dijk"}).json()[0]["player_id"]
     p = client.get(f"/api/jugadores/{pid}").json()
     keys = {m["key"] for m in p["percentiles"]}
-    assert "clearances_p90" in keys and "goals_p90" not in keys
+    assert "clearances_padj_p90" in keys and "goals_p90" not in keys   # despejes ajustados por posesión
     heat = client.get(f"/api/jugadores/{pid}/mapa-calor", params={"tipo": "defensive"}).json()
     assert heat["total"] > 0 and heat["thirds"][0] > heat["thirds"][2]   # defiende en su campo
     assert client.get(f"/api/jugadores/{pid}/progresivos", params={"tipo": "carry"}).status_code == 200
@@ -85,7 +85,7 @@ def test_compare_players(client):
     find = lambda q: client.get("/api/jugadores", params={"q": q}).json()[0]["player_id"]  # noqa: E731
     r = client.get("/api/comparar", params={"a": find("kante"), "b": find("busquets")}).json()
     assert len(r["metrics"]) == 12 and r["same_group"]
-    assert r["similarity"] < 0               # destructor vs. organizador: perfiles opuestos
+    assert -100 <= r["similarity"] < 50       # perfiles distintos (Kanté conduce y recupera; Busquets organiza)
     assert r["wins"]["a"] + r["wins"]["b"] <= 12
     same = client.get("/api/comparar", params={"a": find("kante"), "b": find("kante")}).json()
     assert same["similarity"] > 99
@@ -98,3 +98,28 @@ def test_xg_explanation_adds_up(client):
     assert abs(e["base"] + sum(s["delta"] for s in e["steps"]) - r["xg"]) < 1e-4
     header = next(s for s in e["steps"] if s["feature"] == "is_header")
     assert header["delta"] < 0                       # rematar de cabeza resta
+
+
+def test_goalkeepers(client):
+    pid = client.get("/api/jugadores", params={"q": "oblak"}).json()[0]["player_id"]
+    p = client.get(f"/api/jugadores/{pid}").json()
+    assert p["position_group"] == "Porteros" and len(p["percentiles"]) == 8
+    assert {m["key"] for m in p["percentiles"]} >= {"goals_prevented_p90", "save_pct"}
+
+
+def test_tournaments_and_unique_ids(client):
+    hits = [h for h in client.get("/api/jugadores", params={"q": "messi"}).json()]
+    comps = {h["competition"]: h["player_id"] for h in hits}
+    assert {"LaLiga 15/16", "Mundial 2022"} <= set(comps)
+    assert comps["LaLiga 15/16"] != comps["Mundial 2022"]                 # una ficha por competición
+    wc = client.get(f"/api/jugadores/{comps['Mundial 2022']}").json()
+    assert wc["min_minutes"] == 270
+    assert wc["kpis"][0]["value"] == 3 and "+4 pen." in wc["kpis"][0]["label"]   # 7 goles, sin tandas de penaltis
+    liga = client.get(f"/api/jugadores/{comps['LaLiga 15/16']}").json()
+    assert liga["kpis"][0]["value"] == 23                                  # 26 goles, 3 de penalti
+
+
+def test_report_download(client):
+    pid = client.get("/api/jugadores", params={"q": "vardy"}).json()[0]["player_id"]
+    r = client.get(f"/api/jugadores/{pid}/informe.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"

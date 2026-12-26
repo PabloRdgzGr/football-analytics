@@ -19,12 +19,13 @@ PROSE = {
     "Pases largos": "pases largos", "Conducc. prog.": "conducciones progresivas", "% pase": "% de pase",
     "Pérdidas": "conservar el balón", "Presión alta": "presión alta", "Recup.": "recuperaciones",
     "Intercep.": "intercepciones", "Aéreos": "duelos aéreos", "% aéreos": "% de duelos aéreos ganados",
-    "Regateado": "que no le regateen",
+    "Regateado": "que no le regateen", "Goles evitados": "goles evitados", "% paradas": "% de paradas",
+    "Salidas a centros": "salidas a centros", "Salidas de líbero": "salidas de líbero",
 }
 
 
 def _label(metric: str) -> str:
-    label = metric.replace("\n", " ")
+    label = metric.replace("\n", " ").rstrip("*")
     if label in PROSE:
         return PROSE[label]
     return label if label.startswith(("x", "%")) else label.lower()

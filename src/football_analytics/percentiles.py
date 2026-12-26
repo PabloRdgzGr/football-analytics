@@ -1,7 +1,8 @@
 """Percentiles de cada jugador frente a los de su misma posición.
 
-Cada grupo de posición tiene su propia plantilla de 12 métricas: a un central no
-se le mide por sus goles ni a un delantero por sus despejes.
+Cada grupo de posición tiene su propia plantilla de métricas (12 de campo, 8 de
+portero): a un central no se le mide por sus goles ni a un delantero por sus despejes.
+Las acciones defensivas (marcadas con *) están ajustadas por posesión.
 """
 from __future__ import annotations
 
@@ -34,6 +35,20 @@ METRICS = {
     "aerials_won_p90": ("Aéreos", False),
     "aerial_pct": ("% aéreos", False),
     "dribbled_past_p90": ("Regateado", True),
+    # acciones defensivas ajustadas por posesión (como si el rival tuviera el balón el 50 %)
+    "pressures_padj_p90": ("Presiones*", False),
+    "high_pressures_padj_p90": ("Presión\nalta*", False),
+    "recoveries_padj_p90": ("Recup.*", False),
+    "tackles_won_padj_p90": ("Entradas*", False),
+    "interceptions_padj_p90": ("Intercep.*", False),
+    "clearances_padj_p90": ("Despejes*", False),
+    "blocks_padj_p90": ("Bloqueos*", False),
+    # porteros
+    "goals_prevented_p90": ("Goles\nevitados", False),
+    "save_pct": ("% paradas", False),
+    "saves_p90": ("Paradas", False),
+    "gk_claims_p90": ("Salidas a\ncentros", False),
+    "gk_sweeper_p90": ("Salidas\nde líbero", False),
 }
 
 # Plantillas: (columna, bloque). Bloques: Ataque / Creación o Posesión / Defensa
@@ -41,32 +56,38 @@ ATTACKER = [
     ("goals_p90", "Ataque"), ("npxg_p90", "Ataque"), ("shots_p90", "Ataque"), ("box_touches_p90", "Ataque"),
     ("key_passes_p90", "Creación"), ("xa_p90", "Creación"), ("progressive_passes_p90", "Creación"),
     ("dribbles_p90", "Creación"),
-    ("pressures_p90", "Defensa"), ("high_pressures_p90", "Defensa"), ("recoveries_p90", "Defensa"),
+    ("pressures_padj_p90", "Defensa"), ("high_pressures_padj_p90", "Defensa"), ("recoveries_padj_p90", "Defensa"),
     ("aerials_won_p90", "Defensa"),
 ]
 MIDFIELDER = [
     ("key_passes_p90", "Ataque"), ("xa_p90", "Ataque"), ("dribbles_p90", "Ataque"),
     ("pass_pct", "Posesión"), ("progressive_passes_p90", "Posesión"), ("final_third_passes_p90", "Posesión"),
     ("progressive_carries_p90", "Posesión"), ("turnovers_p90", "Posesión"),
-    ("tackles_won_p90", "Defensa"), ("interceptions_p90", "Defensa"), ("recoveries_p90", "Defensa"),
-    ("pressures_p90", "Defensa"),
+    ("tackles_won_padj_p90", "Defensa"), ("interceptions_padj_p90", "Defensa"), ("recoveries_padj_p90", "Defensa"),
+    ("pressures_padj_p90", "Defensa"),
 ]
 FULLBACK = [
     ("crosses_p90", "Ataque"), ("box_passes_p90", "Ataque"), ("xa_p90", "Ataque"), ("dribbles_p90", "Ataque"),
     ("pass_pct", "Posesión"), ("progressive_passes_p90", "Posesión"), ("progressive_carries_p90", "Posesión"),
-    ("tackles_won_p90", "Defensa"), ("interceptions_p90", "Defensa"), ("pressures_p90", "Defensa"),
+    ("tackles_won_padj_p90", "Defensa"), ("interceptions_padj_p90", "Defensa"), ("pressures_padj_p90", "Defensa"),
     ("aerials_won_p90", "Defensa"), ("dribbled_past_p90", "Defensa"),
 ]
 CENTREBACK = [
     ("pass_pct", "Posesión"), ("progressive_passes_p90", "Posesión"), ("long_passes_p90", "Posesión"),
     ("progressive_carries_p90", "Posesión"),
-    ("aerials_won_p90", "Defensa"), ("aerial_pct", "Defensa"), ("tackles_won_p90", "Defensa"),
-    ("interceptions_p90", "Defensa"), ("clearances_p90", "Defensa"), ("blocks_p90", "Defensa"),
-    ("recoveries_p90", "Defensa"), ("dribbled_past_p90", "Defensa"),
+    ("aerials_won_p90", "Defensa"), ("aerial_pct", "Defensa"), ("tackles_won_padj_p90", "Defensa"),
+    ("interceptions_padj_p90", "Defensa"), ("clearances_padj_p90", "Defensa"), ("blocks_padj_p90", "Defensa"),
+    ("recoveries_padj_p90", "Defensa"), ("dribbled_past_p90", "Defensa"),
+]
+GOALKEEPER = [
+    ("goals_prevented_p90", "Defensa"), ("save_pct", "Defensa"), ("saves_p90", "Defensa"),
+    ("gk_claims_p90", "Defensa"), ("gk_sweeper_p90", "Defensa"),
+    ("pass_pct", "Posesión"), ("long_passes_p90", "Posesión"), ("progressive_passes_p90", "Posesión"),
 ]
 TEMPLATES = {
     "Delanteros": ATTACKER, "Extremos": ATTACKER, "Mediapuntas": ATTACKER,
     "Centrocampistas": MIDFIELDER, "Laterales": FULLBACK, "Centrales": CENTREBACK,
+    "Porteros": GOALKEEPER,
 }
 
 # Compatibilidad: plantilla de atacante como (columna, etiqueta, bloque)
@@ -77,13 +98,18 @@ def template(position_group: str) -> list[tuple[str, str]]:
     return TEMPLATES.get(position_group, ATTACKER)
 
 
-def add_percentiles(df: pd.DataFrame, min_minutes: float) -> pd.DataFrame:
+def add_percentiles(df: pd.DataFrame, min_minutes: float | dict) -> pd.DataFrame:
     """Percentiles (0-100) de todas las métricas, dentro de cada liga y grupo de posición.
 
-    Solo entran en la muestra jugadores con al menos `min_minutes`. En las
+    Solo entran en la muestra jugadores con al menos `min_minutes` (un número o un
+    diccionario {competición: minutos, "default": minutos}). En las
     métricas donde menos es mejor (pérdidas, veces regateado) se invierte el orden.
     """
-    pool = df[df["minutes"] >= min_minutes].copy()
+    if isinstance(min_minutes, dict):   # mínimo distinto por competición (torneos cortos)
+        need = df["competition"].map(min_minutes).fillna(min_minutes.get("default", 900))
+    else:
+        need = min_minutes
+    pool = df[df["minutes"] >= need].copy()
     keys = ["competition", "position_group"] if "competition" in pool.columns else ["position_group"]
     for col, (_, lower_better) in METRICS.items():
         if col not in pool.columns:

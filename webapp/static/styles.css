@@ -195,6 +195,7 @@ input[type=range]:disabled { opacity: .35; }
 /* ---------- comparador ---------- */
 .btn-ghost { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 6px 12px; font: inherit; font-size: 13.5px; cursor: pointer; margin-top: 8px; }
 .btn-ghost:hover { border-color: var(--accent); }
+a.btn-ghost { display: inline-block; text-decoration: none; margin-left: 6px; }
 .cmp-pickers { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: center; }
 .cmp-pick { position: relative; display: flex; align-items: center; gap: 10px; }
 .cmp-pick input { flex: 1; }
@@ -224,3 +225,35 @@ input[type=range]:disabled { opacity: .35; }
 .wf .track div { position: absolute; top: 0; height: 100%; border-radius: 3px; }
 .wf .d { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
 .wf.total { border-top: 1px dashed var(--line); padding-top: 7px; }
+
+/* ---------- móvil ---------- */
+.grid > *, .card { min-width: 0; }               /* que ningún gráfico ensanche la página */
+@media (max-width: 700px) {
+  body { font-size: 14px; }
+  .topbar { padding: 10px 14px; gap: 10px; }
+  .brand-sub { display: none; }
+  .tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { white-space: nowrap; padding: 7px 10px; }
+  .search { flex-wrap: wrap; }
+  .search select { flex: 1; }
+  main { padding: 16px 12px 8px; }
+  h1 { font-size: 26px; }
+  .card { padding: 16px 14px; }
+  .kpi { min-width: 0; flex: 1 1 40%; padding: 8px 12px; }
+  .kpi b { font-size: 21px; }
+  .table { display: block; overflow-x: auto; white-space: nowrap; }
+  .filters { width: 100%; } .filters select { flex: 1 1 100%; }
+  .scoreboard { grid-template-columns: 1fr; gap: 8px; }
+  .scoreboard .tm { font-size: 19px; } .scoreboard .sc { font-size: 40px; }
+  .ms-row { grid-template-columns: 46px 1fr 96px 1fr 46px; font-size: 12.5px; gap: 6px; }
+  .sb-row { grid-template-columns: 110px 1fr 84px; font-size: 13px; gap: 8px; }
+  .cmp-pickers, .cmp-head { grid-template-columns: 1fr; }
+  .cmp-card.b { text-align: left; border-right: 1px solid var(--line); border-left: 4px solid #9C78F5; }
+  .ct-row { grid-template-columns: 46px 1fr 92px 1fr 46px; font-size: 12px; gap: 6px; }
+  .wf { grid-template-columns: 130px 1fr 52px; font-size: 12.5px; }
+  .heat-stats { grid-template-columns: 1fr; }
+  .similar { grid-template-columns: 1fr; }
+  .xg-value { font-size: 56px; }
+  .player-head { align-items: flex-start; }
+}
