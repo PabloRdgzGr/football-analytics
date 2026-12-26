@@ -8,7 +8,7 @@ from mplsoccer import PyPizza
 from . import style
 
 
-def draw_percentile_radar(ax: Axes, pct: pd.DataFrame) -> None:
+def draw_percentile_radar(ax: Axes, pct: pd.DataFrame, param_size: float = 10.5, value_size: float = 10) -> None:
     """Dibuja el radar en un eje polar. `pct` sale de percentiles.player_percentiles."""
     colors = [style.GROUP_COLORS[g] for g in pct["group"]]
     baker = PyPizza(
@@ -33,9 +33,9 @@ def draw_percentile_radar(ax: Axes, pct: pd.DataFrame) -> None:
         value_bck_colors=[style.TEXT] * len(pct),
         param_location=116,
         kwargs_slices=dict(edgecolor=style.BG, zorder=2, linewidth=2),
-        kwargs_params=dict(color=style.MUTED, fontsize=10.5, va="center"),
+        kwargs_params=dict(color=style.MUTED, fontsize=param_size, va="center"),
         kwargs_values=dict(
-            color=style.BG, fontsize=10, fontweight="bold", zorder=3,
+            color=style.BG, fontsize=value_size, fontweight="bold", zorder=3,
             bbox=dict(edgecolor="none", boxstyle="round,pad=0.25", lw=0),
         ),
     )

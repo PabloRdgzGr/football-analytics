@@ -91,6 +91,7 @@ class DataService:
         ot = on_target_shots(shots)
         ot["xgot"] = xgot_model.predict_proba(design_matrix(ot, xgot_cols))[:, 1]
         players = add_goalkeeper_metrics(players, goalkeeper_table(ot))
+        self.on_target = ot                      # tiros a puerta con su xGOT (informe de porteros)
         # tiradores: calidad de remate (xGOT − xG) con todos sus tiros a puerta sin penalti
         own = shots[(shots["shot_type"] != "Penalty") & shots["outcome"].isin(ON_TARGET)].copy()
         own["xgot"] = xgot_model.predict_proba(design_matrix(own, xgot_cols))[:, 1]
@@ -165,7 +166,8 @@ class DataService:
             "min_minutes": min_minutes(row["competition"]),
             "percentiles": _records(pct_out),
             "kpis": self._kpis(row, pshots, np_shots),
-            "conclusion": conclusion(pshots, pct, row["position_group"]),
+            # con el xG propio, el mismo que los números clave ("xG propio")
+            "conclusion": conclusion(pshots.assign(xg=pshots["xg_model"]), pct, row["position_group"]),
         }
 
     @staticmethod
@@ -226,19 +228,47 @@ class DataService:
         """Filas de una tabla que son de este jugador en esta competición."""
         return df[(df["player_id"] == row["raw_id"]) & (df["competition"] == row["competition"])]
 
-    def report_png(self, player_id: int) -> bytes | None:
-        """Informe en imagen (el mismo que genera scripts/player_report.py)."""
-        import tempfile
-
-        from football_analytics.viz import player_report
+    def report_bundle(self, player_id: int) -> dict | None:
+        """Todo lo que necesita el informe de scouting (PDF y PNG) de un jugador."""
         row = self._row(player_id)
         if row is None:
             return None
-        pct = player_percentiles(self.pool, player_id)
+        pshots = self._of(self.shots, row)
+        np_shots = pshots[pshots["shot_type"] != "Penalty"].copy()
+        np_shots["xg"] = np_shots["xg_model"]          # el informe usa siempre el xG propio
+        role = role_of(row["position_group"])
+        bundle = {
+            "player": self.player(player_id),
+            "percentiles": player_percentiles(self.pool, player_id),
+            "profile": self.profile(player_id),
+            "similar": self.similar(player_id, 5),
+            "shots": np_shots.sort_values("date").reset_index(drop=True),
+            "touches": self.heatmap(player_id, "touches"),
+            "defensive": self.heatmap(player_id, "defensive"),
+            "prog_passes": pd.DataFrame(self.progressive_actions(player_id, "pass")),
+            "prog_carries": pd.DataFrame(self.progressive_actions(player_id, "carry")),
+        }
+        if role == "portero":
+            faced = self.on_target[(self.on_target["gk_id"] == row["raw_id"])
+                                   & (self.on_target["competition"] == row["competition"])]
+            bundle["faced"] = faced.reset_index(drop=True)
+        return bundle
+
+    def report(self, player_id: int, kind: str = "pdf") -> bytes | None:
+        """Informe de scouting: PDF de 2 páginas (`pdf`) o imagen resumen (`png`)."""
+        import tempfile
+
+        from football_analytics.viz.scouting import scouting_pdf, summary_png
+        bundle = self.report_bundle(player_id)
+        if bundle is None:
+            return None
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "informe.png"
-            player_report(row, pct, self._of(self.shots, row), min_minutes(row["competition"]), str(out))
+            out = Path(tmp) / f"informe.{kind}"
+            (scouting_pdf if kind == "pdf" else summary_png)(bundle, str(out))
             return out.read_bytes()
+
+    def report_png(self, player_id: int) -> bytes | None:
+        return self.report(player_id, "png")
 
     def heatmap(self, player_id: int, kind: str) -> dict:
         """Densidad suavizada (rejilla de 2 yardas + filtro gaussiano) y reparto por zonas."""

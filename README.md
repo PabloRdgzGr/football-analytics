@@ -22,7 +22,7 @@ Se abre sola en el navegador (`http://127.0.0.1:8000`):
 - **Ranking:** los mejores por 90 minutos en cualquier métrica, filtrando por liga y posición.
 - **Simulador de xG:** colocas un tiro en el campo, ajustas defensores, portero y tipo de asistencia, y el modelo calcula al momento la probabilidad de gol **y explica por qué** (valores SHAP: cuánto suma o resta cada variable respecto al tiro medio).
 
-Desde la ficha de cualquier jugador se puede **descargar su informe en PNG**, listo para compartir. La web está adaptada a **móvil**.
+Desde la ficha de cualquier jugador se puede **descargar su informe de scouting en PDF** (2 páginas A4) o una **imagen resumen** para compartir (ver más abajo). La web está adaptada a **móvil**.
 
 **Competiciones:** Premier League, LaLiga, Serie A y Ligue 1 2015/16 (mínimo 900 minutos), y **Euro 2024 y Mundial 2022** (mínimo 270 minutos, tres partidos completos). Un jugador que aparece en varias (Messi en LaLiga 15/16 y en el Mundial 2022) tiene una ficha para cada una. Las tandas de penaltis no cuentan como parte del partido.
 
@@ -64,7 +64,7 @@ La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs
 | `profiles.py` | Los 4 roles de la pestaña Jugadores y las tarjetas de métricas en contexto de cada uno |
 | `teams.py` | Estilo de juego por partido (posesión, PPDA, field tilt…), redes de pases y puntos esperados (xPts) |
 | `xg/` | Modelo de xG propio: variables con freeze frames, entrenamiento, evaluación y gráficos |
-| `viz/` | Radar de percentiles, mapa de tiros e informe completo (tema oscuro) |
+| `viz/` | Radar de percentiles, mapa de tiros e informe de scouting en PDF y PNG (tema oscuro) |
 | `webapp/` | API REST (FastAPI + Pydantic) y web interactiva (HTML/CSS/JS + D3) |
 
 ### Un radar para cada posición
@@ -91,6 +91,15 @@ A un central no se le mide por sus goles. Cada grupo de posición tiene su propi
 Resultado: los valores ≥99 pasan del 2,7 % al 1,1 % (el 1 % teórico) y no queda ningún 100. Los valores que se muestran son los reales; el ajuste solo se usa para ordenar.
 
 **Ajuste por posesión.** Un defensa del Barça (68 % de posesión) defiende muchos menos minutos que uno de un equipo que no tiene el balón, así que sus entradas o intercepciones "en bruto" le penalizan. Las acciones defensivas de cada partido (entradas, intercepciones, recuperaciones, presiones, despejes y bloqueos) se reescalan como si el rival hubiera tenido el balón el 50 % del tiempo (`× 50 / posesión del rival`, acotado entre 0,6 y 1,6). Con el ajuste, Busquets pasa de 2,15 a 3,21 entradas por 90 (percentil 97), y Kanté, cuyo Leicester apenas tenía el balón, baja de 2,89 a 2,54. En la web van marcadas con *.
+
+### Informe de scouting (PDF)
+
+El botón **Informe PDF** de la ficha genera un informe de **2 páginas en A4 horizontal**, con el mismo formato que usan los departamentos de scouting:
+
+- **Página 1 · Resumen:** cabecera con equipo, competición, posición y minutos; números clave; radar de percentiles; **puntos fuertes y margen de mejora** (sus 3 mejores y 3 peores métricas en contexto, con valor, media de su posición y percentil); una **conclusión** escrita a partir de esos datos; y los **5 jugadores más parecidos** de cualquier liga o torneo.
+- **Página 2 · Detalle según su posición:** todas las tarjetas de métricas en contexto y **dos gráficos propios de su rol**: mapa de tiros y goles vs. xG acumulados (delanteros), mapa de calor y pases y conducciones progresivas (medios), acciones defensivas con su altura media y aporte con balón (defensas) y, en porteros, **dónde iban los tiros que recibió** (la portería vista desde el tirador, paradas frente a goles) y desde dónde le tiraron. Al pie: el contexto de su equipo (PPDA, posesión) y la metodología.
+
+El botón **Imagen** descarga un resumen 16:9 (radar, el gráfico principal de su posición, números clave y conclusión) pensado para compartir. Los dos salen de los mismos datos que la web, así que siempre cuentan lo mismo.
 
 ### Jugadores por posición: métricas en contexto
 
@@ -189,8 +198,9 @@ pip install -r requirements.txt
 # 1. Procesar datos (las 4 ligas + Euro 2024 + Mundial 2022; guarda Parquet en data/processed/)
 python scripts/build_dataset.py --comp all
 
-# 2. Informe de un jugador
-python scripts/player_report.py --comp la-liga-2015 --player "Neymar"
+# 2. Informe de scouting de un jugador (PDF de 2 páginas + imagen resumen en reports/)
+python scripts/player_report.py --player "Neymar"
+python scripts/player_report.py --player "Messi" --comp "Mundial 2022"
 
 # 3. Jugadores similares en todas las ligas procesadas
 python scripts/similar_players.py --player "Kanté"
@@ -242,6 +252,7 @@ football-analytics/
 - [x] Euro 2024 y Mundial 2022, informe descargable y versión móvil
 - [x] Percentiles robustos (grupos grandes, empirical Bayes, Hazen)
 - [x] Jugadores por posición con métricas en contexto y xGOT con la colocación del tiro
+- [x] Informe de scouting en PDF (2 páginas) e imagen resumen adaptada a cada posición
 - [ ] xT (expected threat) de pases y conducciones
 - [ ] Despliegue público (demo online)
 - [ ] Módulos: Leverkusen invicto 23/24, evolución de Messi 2004–2021, rendimiento vs. valor de mercado

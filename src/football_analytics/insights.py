@@ -21,6 +21,9 @@ PROSE = {
     "Intercep.": "intercepciones", "Aéreos": "duelos aéreos", "% aéreos": "% de duelos aéreos ganados",
     "Regateado": "que no le regateen", "Goles evitados": "goles evitados", "% paradas": "% de paradas",
     "Salidas a centros": "salidas a centros", "Salidas de líbero": "salidas de líbero",
+    "Entradas": "entradas ganadas", "Errores": "errores que acaban en tiro rival",
+    "Pérdidas en campo propio": "no perder balones en campo propio", "Recup. tras pérdida": "recuperaciones tras pérdida",
+    "Toques área": "toques en el área", "% presión en campo rival": "% de presión en campo rival",
 }
 
 

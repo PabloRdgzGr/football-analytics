@@ -263,7 +263,8 @@ async function loadPlayer(id) {
   $("#p-kpis").innerHTML = p.kpis.map((k) =>
     `<div class="kpi"><b>${typeof k.value === "string" || Number.isInteger(k.value) ? k.value : fmt(k.value)}</b><span>${escapeHtml(k.label)}</span></div>`).join("");
   $("#p-conclusion").textContent = p.conclusion;
-  $("#p-download").href = `/api/jugadores/${p.player_id}/informe.png`;
+  $("#p-download").href = `/api/jugadores/${p.player_id}/informe.pdf`;
+  $("#p-download-png").href = `/api/jugadores/${p.player_id}/informe.png`;
   // en defensas y mediocentros el mapa de calor dice más que el de tiros: se sube arriba
   const attacking = ["Delanteros", "Extremos", "Mediapuntas"].includes(p.position_group);
   const [shotCard, heatCard] = [$("#card-shots"), $("#card-heat")];

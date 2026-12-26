@@ -174,3 +174,21 @@ def test_profiles_cover_every_group():
         assert len(cards) >= 3
         for _, _, cols in cards:
             assert all(c in METRICS for c in cols), group
+
+
+def test_report_strengths_and_summary():
+    from football_analytics.viz.scouting import strengths_weaknesses, summary_text
+
+    def m(key, label, p, style=False):
+        return {"key": key, "label": label, "percentile": p, "style": style, "value": 1.0, "avg": 1.0,
+                "unit": "por 90", "lower_is_better": False}
+    profile = {"role": "medio", "position_group": "Centrocampistas", "def_height": 50.0, "def_height_avg": 45.0,
+               "cards": [{"metrics": [m("a", "Recup.*", 97), m("b", "Pases clave", 20), m("c", "% pase", 80),
+                                      m("d", "Altura defensiva", 99, style=True)]},
+                         {"metrics": [m("a", "Recup.*", 97), m("e", "Regates", 50)]}]}
+    best, worst = strengths_weaknesses(profile)
+    assert [x["key"] for x in best] == ["a", "c", "e"]          # sin repetir y sin las de estilo
+    assert worst[0]["key"] == "b"
+    text = summary_text({"player": {"conclusion": ""}, "profile": profile})
+    assert "recuperaciones (97)" in text and "pases clave (percentil 20)" in text
+    assert "más adelantado que la media" in text

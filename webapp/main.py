@@ -6,6 +6,7 @@ Documentación interactiva de la API: http://127.0.0.1:8000/docs
 from __future__ import annotations
 
 import sys
+import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -109,16 +110,27 @@ def similares(player_id: int, n: int = Query(8, ge=1, le=30)):
     return data().similar(player_id, n)
 
 
+def _report_response(player_id: int, kind: str) -> Response:
+    content = data().report(player_id, kind)
+    if content is None:
+        raise HTTPException(404, "Jugador no encontrado")
+    name = unicodedata.normalize("NFKD", data()._row(player_id)["player"]).encode("ascii", "ignore").decode()
+    slug = "-".join("".join(c if c.isalnum() else " " for c in name.lower()).split())   # cabecera HTTP: solo ASCII
+    media = "application/pdf" if kind == "pdf" else "image/png"
+    return Response(content, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="informe-{slug}.{kind}"'})
+
+
+@app.get("/api/jugadores/{player_id}/informe.pdf", tags=["jugadores"])
+def informe_pdf(player_id: int):
+    """Informe de scouting en PDF (2 páginas A4): resumen y detalle según su posición."""
+    return _report_response(player_id, "pdf")
+
+
 @app.get("/api/jugadores/{player_id}/informe.png", tags=["jugadores"])
 def informe(player_id: int):
-    """Informe del jugador en PNG (radar + mapa de tiros + conclusión), listo para compartir."""
-    png = data().report_png(player_id)
-    if png is None:
-        raise HTTPException(404, "Jugador no encontrado")
-    name = data()._row(player_id)["player"]
-    slug = "".join(c if c.isalnum() else "-" for c in name.lower()).strip("-")
-    return Response(png, media_type="image/png",
-                    headers={"Content-Disposition": f'attachment; filename="informe-{slug}.png"'})
+    """Imagen resumen del informe (radar, gráfico de su posición y conclusión), lista para compartir."""
+    return _report_response(player_id, "png")
 
 
 @app.get("/api/jugadores/{player_id}/mapa-calor", tags=["jugadores"])

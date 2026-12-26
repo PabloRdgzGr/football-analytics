@@ -1,4 +1,5 @@
 """Tests de la API. Necesitan los datos procesados y el modelo; si no están, se saltan."""
+import re
 import sys
 from pathlib import Path
 
@@ -123,6 +124,18 @@ def test_report_download(client):
     pid = client.get("/api/jugadores", params={"q": "vardy"}).json()[0]["player_id"]
     r = client.get(f"/api/jugadores/{pid}/informe.png")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+    r = client.get(f"/api/jugadores/{pid}/informe.pdf")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content[:4] == b"%PDF"
+    assert len(re.findall(rb"/Type\s*/Page[^s]", r.content)) == 2               # dos páginas
+    assert 'filename="informe-jamie-vardy.pdf"' in r.headers["content-disposition"]
+
+
+def test_report_every_role_and_non_ascii_names(client):
+    # un portero (gráficos propios) y un nombre con letras fuera de ASCII (cabecera HTTP)
+    for q in ("oblak", "livakovic", "busquets", "pique"):
+        pid = client.get("/api/jugadores", params={"q": q}).json()[0]["player_id"]
+        r = client.get(f"/api/jugadores/{pid}/informe.pdf")
+        assert r.status_code == 200 and r.content[:4] == b"%PDF", q
 
 
 def test_roles_and_role_search(client):
