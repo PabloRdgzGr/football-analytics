@@ -1262,6 +1262,7 @@ async function loadScouting() {
   state.lastScouting = location.hash;
   document.title = "Scouting · Football Analytics";
   const st = scoutState();
+  const builder = $(".scout-builder"), keepScroll = builder.scrollTop;   // el panel no salta al redibujarse
 
   // plantillas (resaltada la que coincide con la búsqueda actual)
   const same = (p) => p.groups.join() === st.pos.join() && p.criteria.length === st.crit.length
@@ -1314,6 +1315,7 @@ async function loadScouting() {
   $("#sc-scope").textContent = `${scopeLabel(state.scope)} · se cambia en el selector de arriba`;
   const filters = Object.fromEntries(["campo", "rival", "fase"].map((k) => [k, state.q.get(k)]).filter(([, v]) => v));
   renderCtxBar($("#sc-ctx"), { is_league: !tournament, filters });
+  builder.scrollTop = keepScroll;
 
   if (!st.crit.length && !st.pos.length) {
     $("#sc-title").textContent = "Elige una plantilla o añade condiciones";
@@ -1347,6 +1349,10 @@ async function loadScouting() {
 async function route() {
   const [h, qs] = location.hash.split("?");
   state.q = new URLSearchParams(qs || "");
+  // Solo se vuelve arriba al cambiar de página; cambiar un filtro o una condición
+  // (misma página, distinto ?...) mantiene la posición.
+  const samePage = h === state.lastPath;
+  state.lastPath = h;
   let m;
   if ((m = h.match(/#\/jugador\/(\d+)/))) { setView("player"); await loadPlayer(+m[1]); }
   else if ((m = h.match(/#\/jugadores\/(\w+)/))) { setView("role"); await loadRole(m[1]); }
@@ -1359,7 +1365,7 @@ async function route() {
     cmp.a = m[1] ? +m[1] : null; cmp.b = m[2] ? +m[2] : null;
     await loadCompare();
   }
-  scrollTo({ top: 0 });
+  if (!samePage) scrollTo({ top: 0 });
 }
 window.addEventListener("hashchange", route);
 

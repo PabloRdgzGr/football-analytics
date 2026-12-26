@@ -307,7 +307,9 @@ a.btn-ghost { display: inline-block; text-decoration: none; margin-left: 6px; }
 
 /* ---------- scouting: buscador de perfiles ---------- */
 .scout-layout { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 16px; align-items: start; }
-.scout-builder { position: sticky; top: 86px; display: flex; flex-direction: column; gap: 16px; }
+/* fijo al bajar por los resultados, pero con su propio scroll si es más alto que la pantalla */
+.scout-builder { position: sticky; top: 86px; display: flex; flex-direction: column; gap: 16px;
+  max-height: calc(100vh - 102px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .sc-block { display: flex; flex-direction: column; gap: 8px; }
 .sc-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .sc-label b { color: var(--text); text-transform: none; letter-spacing: 0; font-weight: 600; }
@@ -342,7 +344,7 @@ a.btn-ghost { display: inline-block; text-decoration: none; margin-left: 6px; }
 .crit-chip.fail { color: #F2A65A; }
 .sc-near-title { margin: 22px 0 10px; font-size: 15px; }
 .sc-empty { color: var(--muted); padding: 24px 4px; }
-@media (max-width: 1000px) { .scout-layout { grid-template-columns: 1fr; } .scout-builder { position: static; } }
+@media (max-width: 1000px) { .scout-layout { grid-template-columns: 1fr; } .scout-builder { position: static; max-height: none; overflow: visible; } }
 
 /* ---------- móvil ---------- */
 .grid > *, .card { min-width: 0; }               /* que ningún gráfico ensanche la página */
