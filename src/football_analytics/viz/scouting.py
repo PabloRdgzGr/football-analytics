@@ -20,7 +20,6 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
-from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
 from mplsoccer import Pitch, VerticalPitch  # noqa: E402
@@ -31,9 +30,10 @@ from .radar import draw_percentile_radar  # noqa: E402
 from .shotmap import draw_shot_map  # noqa: E402
 
 A4 = (11.69, 8.27)
-ELITE, ABOVE, AVERAGE, BELOW, STYLE_GREY = style.ACCENT, "#86AE27", "#5B6B8C", "#C2410C", style.MUTED
-HEAT = LinearSegmentedColormap.from_list("heat", ["#3F5716", "#7DA324", "#B5DC3F", "#E2FA97"])
-CONCEDED = "#E8590C"
+ELITE, ABOVE, AVERAGE, BELOW, STYLE_GREY = style.PCT_ELITE, style.PCT_ABOVE, style.PCT_AVG, style.PCT_BELOW, style.PCT_STYLE
+HEAT = style.HEAT
+CONCEDED = style.BAD
+DISPLAY = style.DISPLAY
 SIGNED = {"goals_minus_xg_p90", "shot_placement_p90", "goals_prevented_p90"}
 PLURAL = {"Delanteros": "delanteros", "Extremos": "extremos", "Mediapuntas": "mediapuntas",
           "Centrocampistas": "centrocampistas", "Laterales": "laterales", "Centrales": "centrales",
@@ -132,7 +132,7 @@ def _panel(fig, rect, title: str | None = None, subtitle: str | None = None, siz
                                   boxstyle="round,pad=0,rounding_size=0.008",
                                   facecolor=style.PANEL, edgecolor=style.GRID, linewidth=0.8, zorder=0))
     if title:
-        fig.text(x + 0.012, y + h - 0.03, title, fontsize=size, fontweight="bold", color=style.TEXT)
+        fig.text(x + 0.012, y + h - 0.03, title, fontsize=size + 1.5, fontweight="semibold", color=style.TEXT, fontfamily=DISPLAY)
     if subtitle:
         fig.text(x + 0.012, y + h - 0.052, subtitle, fontsize=7.6, color=style.MUTED)
 
@@ -146,14 +146,14 @@ def _bar(fig, x, y, w, pct, color, h=0.0055):
 
 def _header(fig, bundle: dict, page: int, subtitle: str, big: bool = True):
     p, pr = bundle["player"], bundle["profile"]
-    fig.text(0.03, 0.93, p["player"], fontsize=22 if big else 16, fontweight="bold", color=style.TEXT)
+    fig.text(0.03, 0.93, p["player"], fontsize=26 if big else 19, fontweight="semibold", color=style.TEXT, fontfamily=DISPLAY)
     fig.text(0.03, 0.895 if big else 0.902, subtitle, fontsize=10 if big else 9, color=style.MUTED)
-    fig.text(0.97, 0.938, "INFORME DE SCOUTING", fontsize=8.5, fontweight="bold",
+    fig.text(0.97, 0.938, "Informe de scouting", fontsize=10, fontweight="semibold", fontfamily=DISPLAY,
              color=style.ACCENT, ha="right")
     fig.text(0.97, 0.912, f"{pr['role_label']} · {p['competition']}", fontsize=8.5, color=style.MUTED, ha="right")
     note = context_note(bundle)
     if note:
-        fig.text(0.97, 0.888, note, fontsize=8.5, color=style.ACCENT, ha="right")
+        fig.text(0.97, 0.888, note, fontsize=8.5, color=style.VIZ, ha="right")
     fig.text(0.03, 0.025, "football-analytics · Datos: StatsBomb Open Data", fontsize=7.5, color=style.MUTED)
     fig.text(0.97, 0.025, f"Página {page} de 2", fontsize=7.5, color=style.MUTED, ha="right")
 
@@ -184,12 +184,12 @@ def _progressive(ax, passes: pd.DataFrame, carries: pd.DataFrame):
     pitch.draw(ax=ax)
     if len(carries):
         pitch.lines(carries["x"], carries["y"], carries["end_x"], carries["end_y"], ax=ax,
-                    color="#1F8CC9", lw=1.1, alpha=0.75, comet=True, zorder=2)
+                    color=style.VIZ_2, lw=1.1, alpha=0.75, comet=True, zorder=2)
     if len(passes):
         pitch.arrows(passes["x"], passes["y"], passes["end_x"], passes["end_y"], ax=ax,
-                     color=style.ACCENT, width=1.1, headwidth=4, headlength=4, alpha=0.7, zorder=3)
-    handles = [Line2D([], [], color=style.ACCENT, lw=2, label=f"Pases ({len(passes)})"),
-               Line2D([], [], color="#1F8CC9", lw=2, label=f"Conducciones ({len(carries)})")]
+                     color=style.VIZ, width=1.1, headwidth=4, headlength=4, alpha=0.7, zorder=3)
+    handles = [Line2D([], [], color=style.VIZ, lw=2, label=f"Pases ({len(passes)})"),
+               Line2D([], [], color=style.VIZ_2, lw=2, label=f"Conducciones ({len(carries)})")]
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=2, frameon=False,
               labelcolor=style.MUTED, fontsize=7, handlelength=1.5)
 
@@ -206,12 +206,12 @@ def _cumulative(ax, shots: pd.DataFrame):
         return
     per = shots.groupby("date").agg(g=("is_goal", "sum"), xg=("xg", "sum")).reset_index()
     x = np.arange(1, len(per) + 1)
-    ax.step(x, per["g"].cumsum(), where="post", color=style.ACCENT, lw=2, label="Goles")
+    ax.step(x, per["g"].cumsum(), where="post", color=style.VIZ, lw=2, label="Goles")
     ax.plot(x, per["xg"].cumsum(), color=style.MUTED, lw=1.6, ls=(0, (4, 2)), label="xG")
     ax.set_xlabel("partidos con algún tiro", color=style.MUTED, fontsize=7)
     ax.grid(axis="y", color=style.GRID, lw=0.5)
     g, xg = per["g"].sum(), per["xg"].sum()
-    ax.text(x[-1], per["g"].sum(), f" {int(g)}", color=style.ACCENT, fontsize=8, va="center", fontweight="bold")
+    ax.text(x[-1], per["g"].sum(), f" {int(g)}", color=style.VIZ, fontsize=8, va="center", fontweight="bold")
     ax.text(x[-1], xg, f" {fmt(xg, 1)}", color=style.MUTED, fontsize=8, va="center")
     ax.legend(loc="upper left", frameon=False, labelcolor=style.MUTED, fontsize=7)
     ax.set_xlim(0.5, x[-1] * 1.08 + 1)
@@ -275,7 +275,7 @@ def _role_graphics(bundle: dict) -> list[tuple[str, str, callable]]:
     if role == "defensa":
         return [
             ("Mapa de calor: acciones defensivas",
-             "Línea blanca: su altura media · discontinua: media de su posición",
+             "Línea continua: su altura media · discontinua: media de su posición",
              lambda ax: _heatmap(ax, bundle["defensive"], pr["def_height"], pr["def_height_avg"])),
             ("Pases y conducciones progresivas", "Lo que aporta con balón",
              lambda ax: _progressive(ax, bundle["prog_passes"], bundle["prog_carries"])),
@@ -296,7 +296,7 @@ def _kpi_row(fig, kpis: list[dict], y: float, x0: float = 0.03, x1: float = 0.97
     for i, k in enumerate(kpis):
         v = k["value"]
         txt = fmt(v, 1) if isinstance(v, float) else str(v)
-        fig.text(x0 + i * step, y, txt, fontsize=size, fontweight="bold", color=style.TEXT)
+        fig.text(x0 + i * step, y, txt, fontsize=size + 3, fontweight="semibold", color=style.TEXT, fontfamily=DISPLAY)
         fig.text(x0 + i * step, y - 0.022, textwrap.fill(k["label"], wrap), fontsize=label_size,
                  color=style.MUTED, va="top", linespacing=1.25)
 
@@ -324,10 +324,10 @@ def _page_summary(bundle: dict):
     best, worst = strengths_weaknesses(pr)
     _panel(fig, (0.50, 0.475, 0.47, 0.265), "Puntos fuertes y margen de mejora",
            "Sus métricas en contexto con el percentil más alto y más bajo frente a su posición")
-    for col, (title, items, color) in enumerate([("PUNTOS FUERTES", best, ELITE),
-                                                  ("MARGEN DE MEJORA", worst, BELOW)]):
+    for col, (title, items, color) in enumerate([("Puntos fuertes", best, ELITE),
+                                                  ("Margen de mejora", worst, BELOW)]):
         x = 0.515 + col * 0.23
-        fig.text(x, 0.655, title, fontsize=7.5, fontweight="bold", color=color)
+        fig.text(x, 0.655, title, fontsize=9, fontweight="semibold", color=color)
         for i, m in enumerate(items):
             y = 0.618 - i * 0.05
             fig.text(x, y, m["label"] + (" ↓" if m["lower_is_better"] else ""), fontsize=8.6, color=style.TEXT)
@@ -339,7 +339,7 @@ def _page_summary(bundle: dict):
 
     # conclusión
     _panel(fig, (0.50, 0.30, 0.47, 0.16))
-    fig.text(0.512, 0.425, "CONCLUSIÓN", fontsize=7.5, fontweight="bold", color=style.ACCENT)
+    fig.text(0.512, 0.425, "Conclusión", fontsize=10, fontweight="semibold", color=style.TEXT, fontfamily=DISPLAY)
     fig.text(0.512, 0.405, textwrap.fill(summary_text(bundle), width=92), fontsize=8.6, color=style.TEXT,
              va="top", linespacing=1.45)
 
@@ -361,7 +361,7 @@ def _page_summary(bundle: dict):
 def _card(fig, rect, card: dict, pr: dict):
     x, y, w, h = rect
     _panel(fig, rect)
-    fig.text(x + 0.01, y + h - 0.026, card["title"], fontsize=9.5, fontweight="bold", color=style.TEXT)
+    fig.text(x + 0.01, y + h - 0.026, card["title"], fontsize=11, fontweight="semibold", color=style.TEXT, fontfamily=DISPLAY)
     fig.text(x + 0.01, y + h - 0.044, card["question"], fontsize=7, color=style.MUTED)
     cols = {"value": x + w * 0.66, "avg": x + w * 0.82, "pct": x + w - 0.01}
     top = y + h - 0.068
@@ -381,9 +381,9 @@ def _card(fig, rect, card: dict, pr: dict):
     if any(m["key"] == "def_height" for m in rows):        # campo con su altura y la media
         ax = fig.add_axes((x + 0.012, y + 0.012, w - 0.024, max(h - 0.15, 0.06)))
         Pitch(pitch_type="statsbomb", pitch_color=style.PANEL, line_color=style.GRID, linewidth=0.7).draw(ax=ax)
-        ax.axvspan(0, pr["def_height"], color=style.ACCENT, alpha=0.08)
+        ax.axvspan(0, pr["def_height"], color=style.VIZ, alpha=0.08)
         ax.axvline(pr["def_height_avg"], color=style.MUTED, ls=(0, (4, 3)), lw=1.2)
-        ax.axvline(pr["def_height"], color=style.ACCENT, lw=2)
+        ax.axvline(pr["def_height"], color=style.VIZ, lw=2)
 
 
 def _page_detail(bundle: dict):
@@ -449,16 +449,16 @@ def summary_png(bundle: dict, out_path: str) -> str:
     style.apply()
     p, pr = bundle["player"], bundle["profile"]
     fig = plt.figure(figsize=(16, 9), dpi=150)
-    fig.text(0.04, 0.935, p["player"], fontsize=30, fontweight="bold", color=style.TEXT)
+    fig.text(0.04, 0.935, p["player"], fontsize=36, fontweight="semibold", color=style.TEXT, fontfamily=DISPLAY)
     fig.text(0.04, 0.895, f"{p['team']}  ·  {p['competition']}  ·  {p['position']}  ·  "
                           f"{p['minutes']} min en {p['matches']} partidos", fontsize=13, color=style.MUTED)
     note = context_note(bundle)
     if note:
-        fig.text(0.97, 0.935, note, fontsize=12, color=style.ACCENT, ha="right")
+        fig.text(0.97, 0.935, note, fontsize=12, color=style.VIZ, ha="right")
     group = PLURAL.get(pr["position_group"], pr["position_group"].lower())
 
     _panel(fig, (0.03, 0.08, 0.50, 0.78))
-    fig.text(0.05, 0.82, f"Percentiles vs. {group}", fontsize=15, fontweight="bold")
+    fig.text(0.05, 0.82, f"Percentiles vs. {group}", fontsize=18, fontweight="semibold", fontfamily=DISPLAY)
     fig.text(0.05, 0.79, f"De {pr['reference']} · mínimo {p['min_minutes']} min · valores por 90 · "
                          "percentil ajustado por fiabilidad", fontsize=10.5, color=style.MUTED)
     ax = fig.add_axes((0.11, 0.17, 0.34, 0.53), projection="polar")
@@ -470,13 +470,13 @@ def summary_png(bundle: dict, out_path: str) -> str:
 
     title, sub, draw = _role_graphics(bundle)[0]
     _panel(fig, (0.55, 0.08, 0.42, 0.78))
-    fig.text(0.57, 0.82, title, fontsize=15, fontweight="bold")
+    fig.text(0.57, 0.82, title, fontsize=18, fontweight="semibold", fontfamily=DISPLAY)
     fig.text(0.57, 0.79, sub, fontsize=10.5, color=style.MUTED)
     ax2 = fig.add_axes((0.585, 0.40, 0.35, 0.37))
     draw(ax2)
     _kpi_row(fig, p["kpis"][:4], 0.31, x0=0.575, x1=0.955, size=24, label_size=9.5, wrap=17)
-    fig.text(0.575, 0.215, "CONCLUSIÓN", fontsize=10, fontweight="bold", color=style.ACCENT)
-    fig.text(0.575, 0.2, textwrap.fill(summary_text(bundle), width=66), fontsize=11.5, color=style.TEXT,
+    fig.text(0.575, 0.19, "Conclusión", fontsize=14, fontweight="semibold", color=style.TEXT, fontfamily=DISPLAY)
+    fig.text(0.575, 0.165, textwrap.fill(summary_text(bundle), width=66), fontsize=11.5, color=style.TEXT,
              va="top", linespacing=1.4)
     fig.text(0.97, 0.035, "Datos: StatsBomb Open Data", fontsize=9.5, color=style.MUTED, ha="right")
     fig.text(0.03, 0.035, "football-analytics", fontsize=9.5, color=style.MUTED)

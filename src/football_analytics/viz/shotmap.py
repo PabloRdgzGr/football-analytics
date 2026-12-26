@@ -21,11 +21,11 @@ def draw_shot_map(ax: Axes, shots: pd.DataFrame, show_legend: bool = True) -> No
     pitch.scatter(misses["x"], misses["y"], s=size[misses.index], ax=ax,
                   facecolor="none", edgecolor=style.MUTED, linewidth=1.4, alpha=0.85, zorder=2)
     pitch.scatter(goals["x"], goals["y"], s=size[goals.index], ax=ax,
-                  facecolor=style.ACCENT, edgecolor=style.BG, linewidth=1.5, zorder=3)
+                  facecolor=style.VIZ, edgecolor=style.BG, linewidth=1.5, zorder=3)
 
     if show_legend:
         handles = [
-            Line2D([], [], marker="o", ls="", markersize=9, markerfacecolor=style.ACCENT,
+            Line2D([], [], marker="o", ls="", markersize=9, markerfacecolor=style.VIZ,
                    markeredgecolor=style.BG, label="Gol"),
             Line2D([], [], marker="o", ls="", markersize=9, markerfacecolor="none",
                    markeredgecolor=style.MUTED, label="Sin gol"),

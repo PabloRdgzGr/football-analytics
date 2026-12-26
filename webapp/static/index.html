@@ -4,21 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Football Analytics</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚽</text></svg>">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <script>
+    // tema antes de pintar (sin parpadeo): el elegido por el usuario o el del sistema
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem("fa-theme"); } catch (e) { /* sin almacenamiento */ }
+      if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/vendor/d3.min.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark">⚽</span>
+    <a class="brand" href="#/jugadores" aria-label="Football Analytics, inicio">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="currentColor"/><path d="M16 6v20" stroke="var(--bg)" stroke-width="2"/><circle cx="16" cy="16" r="6" fill="none" stroke="var(--bg)" stroke-width="2"/><circle cx="23" cy="9.5" r="3" fill="var(--viz)"/></svg>
       <div>
         <div class="brand-name">Football <span>Analytics</span></div>
         <div class="brand-sub">StatsBomb · 4 ligas 15/16 · Euro 2024 · Mundial 2022</div>
       </div>
-    </div>
+    </a>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-view="player">Jugadores</button>
       <button class="tab" data-view="teams">Equipos</button>
@@ -32,6 +39,10 @@
       <select id="league-filter" aria-label="Competición" title="Competición de las listas (destacados, ranking, equipos). Similares y comparador siguen siendo entre ligas."></select>
       <ul id="suggestions" class="suggestions" hidden></ul>
     </div>
+    <button class="theme-btn" id="theme-btn" type="button" title="Cambiar a modo claro u oscuro" aria-label="Cambiar a modo claro u oscuro">
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/></svg>
+    </button>
   </header>
 
   <main>
@@ -40,7 +51,7 @@
       <div class="role-intro">
         <span class="eyebrow">Jugadores</span>
         <h1>Elige una posición</h1>
-        <p class="muted">Cada posición se analiza con sus propias métricas, en contexto: por 90 minutos, ajustadas por posesión en lo defensivo y comparadas con jugadores de su mismo puesto.</p>
+        <p class="muted">Cada posición se analiza con sus propias métricas y se compara con jugadores de su mismo puesto.</p>
       </div>
       <div class="role-tiles" id="role-tiles"></div>
     </section>
@@ -61,7 +72,7 @@
       <article class="card">
         <header class="card-head">
           <h2>Perfiles más completos</h2>
-          <p class="muted" id="role-featured-sub">Media de los percentiles de su radar · pulsa uno para ver su análisis</p>
+          <p class="muted" id="role-featured-sub">Media de los percentiles de su radar</p>
         </header>
         <div class="featured" id="role-featured"></div>
       </article>
@@ -73,9 +84,9 @@
       <div class="player-head">
         <div>
           <h1 id="p-name">—</h1>
-          <button class="btn-ghost" id="p-compare">⇄ Comparar</button>
-          <a class="btn-ghost" id="p-download" download title="Informe de scouting de 2 páginas (A4)">⬇ Informe PDF</a>
-          <a class="btn-ghost" id="p-download-png" download title="Imagen resumen para compartir">⬇ Imagen</a>
+          <button class="btn-ghost" id="p-compare"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h12l-3.5-3.5M17 17H5l3.5 3.5"/></svg>Comparar</button>
+          <a class="btn-ghost" id="p-download" download title="Informe de scouting de 2 páginas (A4)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>Informe PDF</a>
+          <a class="btn-ghost" id="p-download-png" download title="Imagen resumen para compartir"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>Imagen</a>
           <p id="p-meta" class="muted"></p>
         </div>
         <div class="kpis" id="p-kpis"></div>
@@ -149,7 +160,7 @@
         <article class="card">
           <header class="card-head">
             <h2>Jugadores similares</h2>
-            <p class="muted" id="sim-sub">Misma posición, cualquier liga · según su temporada completa · el parecido se ajusta por los minutos de cada uno</p>
+            <p class="muted" id="sim-sub">Misma posición, cualquier liga<span class="info" tabindex="0" title="Según su temporada completa. El % de parecido se ajusta por los minutos de cada uno: con muestras cortas pesa menos." aria-label="Según su temporada completa. El % de parecido se ajusta por los minutos de cada uno: con muestras cortas pesa menos.">i</span></p>
             <div class="toggle" id="sim-scope">
               <button data-scope="same" class="active">Ligas</button>
               <button data-scope="other">Selecciones</button>
@@ -174,9 +185,9 @@
       <div id="cmp-result" hidden>
         <div class="cmp-head" id="cmp-head"></div>
         <div class="grid">
-          <article class="card"><header class="card-head"><h2>Perfiles superpuestos</h2><p class="muted">Percentiles · pasa el ratón por un punto para ver el valor</p></header>
+          <article class="card"><header class="card-head"><h2>Perfiles superpuestos</h2><p class="muted">Percentiles</p></header>
             <div id="cmp-radar" class="chart"></div></article>
-          <article class="card"><header class="card-head"><h2>Métrica a métrica</h2><p class="muted">Valor y percentil · resaltado quien gana cada una</p></header>
+          <article class="card"><header class="card-head"><h2>Métrica a métrica</h2><p class="muted">Valor por 90 y percentil</p></header>
             <div id="cmp-table" class="cmp-table"></div></article>
         </div>
       </div>
@@ -188,7 +199,7 @@
         <header class="card-head row">
           <div>
             <h2>Clasificación real vs. esperada</h2>
-            <p class="muted">xPts = puntos que "merecía" cada equipo según la calidad de sus ocasiones (modelo de xG propio) · clic en un equipo para ver su ficha</p>
+            <p class="muted">Puntos reales frente a puntos esperados<span class="info" tabindex="0" title="xPts: los puntos que merecía cada equipo según la calidad de sus ocasiones (modelo de xG propio)." aria-label="xPts: los puntos que merecía cada equipo según la calidad de sus ocasiones (modelo de xG propio).">i</span></p>
           </div>
           <div class="filters"><select id="tb-league" aria-label="Liga"></select></div>
         </header>
@@ -213,14 +224,14 @@
         <article class="card">
           <header class="card-head">
             <h2>Estilo de juego</h2>
-            <p class="muted" id="t-style-sub">Percentil frente a los equipos de su liga · la marca blanca es la media</p>
+            <p class="muted" id="t-style-sub">Percentil frente a su liga · la marca es la media</p>
           </header>
           <div id="t-style" class="style-bars"></div>
         </article>
         <article class="card">
           <header class="card-head">
             <h2>Por dónde ataca</h2>
-            <p class="muted">Entradas en el último tercio (pases y conducciones) por carril · ataca hacia arriba</p>
+            <p class="muted">Entradas en el último tercio por carril<span class="info" tabindex="0" title="Pases y conducciones que entran en el último tercio. El equipo ataca hacia arriba." aria-label="Pases y conducciones que entran en el último tercio. El equipo ataca hacia arriba.">i</span></p>
           </header>
           <div id="t-lanes" class="chart"></div>
         </article>
@@ -228,18 +239,18 @@
       <article class="card">
         <header class="card-head">
           <h2>xG a favor y en contra, partido a partido</h2>
-          <p class="muted">Media móvil de 5 partidos · los puntos marcan el resultado (verde victoria, gris empate, rojo derrota)</p>
+          <p class="muted">Media móvil de 5 partidos<span class="info" tabindex="0" title="Los puntos marcan el resultado de cada partido: verde victoria, gris empate, rojo derrota." aria-label="Los puntos marcan el resultado de cada partido: verde victoria, gris empate, rojo derrota.">i</span></p>
         </header>
         <div id="t-trend" class="chart"></div>
       </article>
       <div class="grid">
         <article class="card">
-          <header class="card-head"><h2>Partidos</h2><p class="muted">Clic para ver el análisis del partido</p></header>
+          <header class="card-head"><h2>Partidos</h2></header>
           <div class="scroll"><table class="table compact"><thead><tr><th>J</th><th>Rival</th><th></th><th class="num">Res.</th>
             <th class="num">xG</th><th class="num">xGC</th><th class="num">xPts</th></tr></thead><tbody id="t-games"></tbody></table></div>
         </article>
         <article class="card">
-          <header class="card-head"><h2>Plantilla</h2><p class="muted">Jugadores con minutos suficientes · clic para ver su ficha</p></header>
+          <header class="card-head"><h2>Plantilla</h2><p class="muted">Jugadores con minutos suficientes</p></header>
           <table class="table compact"><thead><tr><th>Jugador</th><th>Posición</th><th class="num">Min</th><th class="num">Goles</th>
             <th class="num">xG</th><th class="num">xA</th></tr></thead><tbody id="t-squad"></tbody></table>
         </article>
@@ -251,7 +262,7 @@
       <div class="card scoreboard" id="m-score"></div>
       <div class="grid">
         <article class="card">
-          <header class="card-head"><h2>Carrera de xG</h2><p class="muted">xG acumulado minuto a minuto · los círculos son goles</p></header>
+          <header class="card-head"><h2>Carrera de xG</h2><p class="muted">xG acumulado · los círculos son goles</p></header>
           <div id="m-race" class="chart"></div>
         </article>
         <article class="card">
@@ -266,7 +277,7 @@
       <article class="card">
         <header class="card-head">
           <h2>Redes de pases</h2>
-          <p class="muted">Posición media de cada titular hasta el primer cambio · grosor = nº de pases entre ellos (mínimo 3) · ataca hacia la derecha →</p>
+          <p class="muted">Posición media de los titulares<span class="info" tabindex="0" title="Hasta el primer cambio. El grosor de cada línea es el número de pases entre dos jugadores (mínimo 3). Atacan hacia la derecha." aria-label="Hasta el primer cambio. El grosor de cada línea es el número de pases entre dos jugadores (mínimo 3). Atacan hacia la derecha.">i</span></p>
         </header>
         <div class="grid two-nets"><div id="m-net-home" class="chart"></div><div id="m-net-away" class="chart"></div></div>
       </article>
@@ -279,7 +290,7 @@
         <aside class="card scout-builder">
           <header class="card-head">
             <h2>Buscador de perfiles</h2>
-            <p class="muted">Jugadores que cumplen <b>todas</b> las condiciones a la vez. Cada condición es un percentil mínimo frente a su posición, así que vale para cualquier liga.</p>
+            <p class="muted">Jugadores que cumplen todas las condiciones a la vez<span class="info" tabindex="0" title="Cada condición es un percentil mínimo frente a su posición, así que vale para cualquier liga. En las métricas donde menos es mejor, el percentil ya está invertido." aria-label="Cada condición es un percentil mínimo frente a su posición, así que vale para cualquier liga. En las métricas donde menos es mejor, el percentil ya está invertido.">i</span></p>
           </header>
           <div class="sc-block">
             <span class="sc-label">Empieza con una plantilla</span>
