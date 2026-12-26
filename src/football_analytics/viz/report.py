@@ -44,7 +44,7 @@ def player_report(player: pd.Series, pct: pd.DataFrame, shots: pd.DataFrame,
     _panel(fig, (0.03, 0.08, 0.50, 0.78))
     group = POSITION_ES.get(player["position_group"], player["position_group"].lower())
     fig.text(0.05, 0.82, f"Percentiles vs. {group}", fontsize=15, fontweight="bold")
-    fig.text(0.05, 0.79, f"Mínimo {min_minutes} minutos · valores por 90 · misma competición",
+    fig.text(0.05, 0.79, f"De {player.get('reference', 'la misma competición')} · mínimo {min_minutes} min · valores por 90 · percentil ajustado por fiabilidad",
              fontsize=10.5, color=style.MUTED)
     ax_radar = fig.add_axes((0.105, 0.17, 0.35, 0.56), projection="polar")
     draw_percentile_radar(ax_radar, pct)

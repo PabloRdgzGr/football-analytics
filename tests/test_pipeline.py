@@ -76,7 +76,8 @@ def test_percentiles_respect_minimum_minutes():
         df[col] = [1.0, 2.0, 99.0]
     pool = add_percentiles(df, min_minutes=900)
     assert set(pool["player_id"]) == {1, 2}
-    assert pool.set_index("player_id").loc[2, "goals_p90_pct"] == 100
+    p = pool.set_index("player_id")
+    assert p.loc[2, "goals_p90_pct"] > p.loc[1, "goals_p90_pct"]
 
 
 def test_conclusion_and_spanish_format():
@@ -98,8 +99,26 @@ def test_lower_is_better_metrics_are_inverted():
     df = pd.DataFrame({"player_id": [1, 2, 3], "minutes": [1000] * 3, "position_group": ["Centrales"] * 3,
                        "dribbled_past_p90": [0.1, 0.5, 1.0], "aerials_won_p90": [1.0, 2.0, 3.0]})
     pool = add_percentiles(df, min_minutes=900).set_index("player_id")
-    assert pool.loc[1, "dribbled_past_p90_pct"] == 100   # al que menos regatean, percentil más alto
-    assert pool.loc[3, "aerials_won_p90_pct"] == 100
+    assert pool["dribbled_past_p90_pct"].idxmax() == 1   # al que menos regatean, percentil más alto
+    assert pool["aerials_won_p90_pct"].idxmax() == 3
+    assert pool["aerials_won_p90_pct"].max() < 100          # Hazen: nadie es "perfecto"
+
+
+def test_percentiles_never_reach_100_and_shrink_small_samples():
+    import numpy as np
+    rng = np.random.default_rng(0)
+    n = 200
+    minutes = np.r_[np.full(n - 1, 2500.0), 300.0]
+    rate = rng.gamma(4, 0.25, n)                     # ~1 regate por 90
+    dribbles = rng.poisson(rate * minutes / 90).astype(float)
+    dribbles[-1] = 9                                 # 2,7 por 90 en solo 300 minutos
+    df = pd.DataFrame({"player_id": range(n), "minutes": minutes, "position_group": ["Extremos"] * n,
+                       "dribbles": dribbles, "dribbles_p90": dribbles / minutes * 90})
+    pool = add_percentiles(df, min_minutes=270).set_index("player_id")
+    assert pool["dribbles_p90_pct"].max() == 99
+    raw_rank = (df["dribbles_p90"] > df.loc[n - 1, "dribbles_p90"]).sum()
+    assert raw_rank <= 3                              # en bruto está entre los 4 mejores
+    assert pool.loc[n - 1, "dribbles_p90_pct"] < 99    # pero con 300 min no se lleva el top 1 %
 
 
 def test_position_templates_have_12_metrics():

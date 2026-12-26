@@ -109,7 +109,7 @@ async function loadPlayer(id) {
   $("#p-name").textContent = p.player;
   $("#p-meta").innerHTML = `<a class="link" href="${teamHash(p.team, p.competition)}">${escapeHtml(p.team)}</a> · ${escapeHtml(p.competition)} · ${escapeHtml(p.position)} · ${p.minutes.toLocaleString("es-ES")} min en ${p.matches} partidos`;
   const adjusted = p.percentiles.some((m) => m.metric.endsWith("*"));
-  $("#radar-sub").textContent = `vs. ${p.pool_size} ${p.position_group.toLowerCase()} de la ${p.competition} · mínimo ${p.min_minutes} min · valores por 90`
+  $("#radar-sub").textContent = `vs. ${p.pool_size} ${p.position_group.toLowerCase()} de ${p.reference} · mínimo ${p.min_minutes} min · valores por 90 · percentil ajustado por fiabilidad (máx. 99 = top 1 %)`
     + (adjusted ? " · * ajustadas por posesión" : "");
   $("#p-kpis").innerHTML = p.kpis.map((k) =>
     `<div class="kpi"><b>${typeof k.value === "string" || Number.isInteger(k.value) ? k.value : fmt(k.value)}</b><span>${escapeHtml(k.label)}</span></div>`).join("");

@@ -57,7 +57,7 @@ La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs
 | `data.py` | Descarga StatsBomb Open Data en paralelo, con reintentos y caché opcional |
 | `minutes.py` | Reconstruye los minutos jugados (once inicial, cambios y expulsiones) |
 | `metrics.py` | 28 métricas por jugador y partido, rejillas de mapas de calor y acciones progresivas |
-| `percentiles.py` | Plantillas de radar por posición y percentiles por liga y posición (con métricas invertidas) |
+| `percentiles.py` | Plantillas de radar por posición y percentiles por grupo de referencia y posición, con ajuste por fiabilidad (empirical Bayes) y percentil de Hazen |
 | `similarity.py` | Jugadores similares (similitud del coseno sobre el perfil de percentiles) |
 | `insights.py` | Conclusión automática en lenguaje natural |
 | `goalkeepers.py` | Modelo de xG a puerta y goles evitados de cada portero |
@@ -68,7 +68,7 @@ La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs
 
 ### Un radar para cada posición
 
-A un central no se le mide por sus goles. Cada grupo de posición tiene su propia plantilla de 12 métricas, y los percentiles se calculan solo frente a jugadores de su misma posición y liga (mínimo 900 minutos):
+A un central no se le mide por sus goles. Cada grupo de posición tiene su propia plantilla de 12 métricas, y los percentiles se calculan solo frente a jugadores de su misma posición (mínimo 900 minutos en liga y 270 en torneos):
 
 | Posición | Métricas |
 |---|---|
@@ -80,6 +80,14 @@ A un central no se le mide por sus goles. Cada grupo de posición tiene su propi
 | **Porteros** | goles evitados, % de paradas, paradas · salidas a centros, salidas de líbero · % de pase, pases largos, pases progresivos |
 
 ↓ = menos es mejor (el percentil se invierte).
+
+**Cómo se calculan los percentiles.** Un percentil "ingenuo" (posición en el ranking / n) le da un 100 al mejor de cada grupo, así que con 42 grupos y 12 métricas salían casi 500 "100", y en un grupo de 14 mediapuntas de la Euro el 100 apenas significaba nada. Ahora se hace en tres pasos:
+
+1. **Grupos de referencia grandes:** las 4 ligas 15/16 se comparan juntas (como el "Big 5" de FBref) y la Euro 2024 con el Mundial 2022. Un central se mide contra 257 centrales, no contra 62.
+2. **Ajuste por fiabilidad (empirical Bayes):** antes de ordenar, cada valor se acerca a la media del grupo en proporción a su ruido: `ajustado = media + w·(valor − media)`, con `w = τ² / (τ² + ruido)`. El ruido sale del tamaño de la muestra (Poisson para recuentos por 90, binomial para porcentajes con sus intentos, ~0,2 por tiro a puerta en goles evitados) y τ², la varianza real entre jugadores, se estima en el propio grupo por el método de momentos. Con 2.500 minutos casi no cambia nada; con 300, un buen partido suelto ya no da un top 1 %. Mbappé (4,1 regates/90 en 654 min en el Mundial) queda por delante de Doku (4,4 en 324 min).
+3. **Percentil de Hazen:** `(rango − 0,5) / n`, truncado. El máximo es 99 ("mejor que el 99 %"), nunca 100.
+
+Resultado: los valores ≥99 pasan del 2,7 % al 1,1 % (el 1 % teórico) y no queda ningún 100. Los valores que se muestran son los reales; el ajuste solo se usa para ordenar.
 
 **Ajuste por posesión.** Un defensa del Barça (68 % de posesión) defiende muchos menos minutos que uno de un equipo que no tiene el balón, así que sus entradas o intercepciones "en bruto" le penalizan. Las acciones defensivas de cada partido (entradas, intercepciones, recuperaciones, presiones, despejes y bloqueos) se reescalan como si el rival hubiera tenido el balón el 50 % del tiempo (`× 50 / posesión del rival`, acotado entre 0,6 y 1,6). Con el ajuste, Busquets pasa de 2,15 a 3,21 entradas por 90 (percentil 97), y Kanté, cuyo Leicester apenas tenía el balón, baja de 2,89 a 2,54. En la web van marcadas con *.
 

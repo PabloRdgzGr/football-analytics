@@ -145,8 +145,8 @@ class DataService:
             "position_group": row["position_group"],
             "minutes": int(row["minutes"]),
             "matches": int(row["matches"]),
-            "pool_size": int(((self.pool["competition"] == row["competition"])
-                              & (self.pool["position_group"] == row["position_group"])).sum()),
+            "pool_size": int(row["pool_size"]),
+            "reference": row["reference"],
             "min_minutes": min_minutes(row["competition"]),
             "percentiles": _records(pct_out),
             "kpis": self._kpis(row, pshots, np_shots),
