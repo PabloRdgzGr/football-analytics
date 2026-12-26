@@ -253,9 +253,9 @@ def test_competition_scope_for_lists(client):
     assert rk and all(not r["competition"].endswith("15/16") for r in rk)
     # el buscador sigue encontrando a cualquiera, con la competición elegida primero
     hits = client.get("/api/jugadores", params={"q": "messi", "liga": "Mundial 2022"}).json()
-    assert hits[0]["competition"] == "Mundial 2022" and len({h["competition"] for h in hits}) == 2
+    assert hits[0]["competition"] == "Mundial 2022" and len({h["competition"] for h in hits}) == 3
     comps = client.get(f"/api/jugadores/{hits[0]['player_id']}/competiciones").json()
-    assert {c["competition"] for c in comps} == {"LaLiga 15/16", "Mundial 2022"}
+    assert {c["competition"] for c in comps} == {"LaLiga 15/16", "Mundial 2022", "Copa América 2024"}
 
 
 def test_marseille_is_one_team(client):
@@ -299,3 +299,18 @@ def test_scouting_respects_scope_and_context(client):
     away = client.get("/api/scouting", params=base | {"liga": "ligas", "campo": "visitante"}).json()
     full = client.get("/api/scouting", params=base | {"liga": "ligas"}).json()
     assert away["context"]["label"] == "de visitante" and away["searched"] <= full["searched"]
+
+
+def test_copa_america_2024(client):
+    meta = client.get("/api/meta").json()
+    assert "Copa América 2024" in meta["leagues"]
+    hits = client.get("/api/jugadores", params={"q": "messi", "liga": "Copa América 2024"}).json()
+    copa, liga = hits[0], next(h for h in hits if h["competition"] == "LaLiga 15/16")
+    assert copa["competition"] == "Copa América 2024"
+    # ids estables: añadir la Copa no cambia los de antes (LaLiga = índice 1, Copa = índice 6)
+    assert liga["player_id"] % 10 == 1 and copa["player_id"] % 10 == 6
+    # se compara con los demás torneos de selecciones
+    ranking = client.get("/api/ranking", params={"metrica": "goals_p90", "liga": "selecciones", "limit": 100}).json()
+    assert {"Euro 2024", "Mundial 2022", "Copa América 2024"} <= {r["competition"] for r in ranking}
+    teams = [t for t in client.get("/api/equipos").json() if t["competition"] == "Copa América 2024"]
+    assert len(teams) == 16

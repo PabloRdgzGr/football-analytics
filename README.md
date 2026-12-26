@@ -1,6 +1,6 @@
 # ⚽ Football Analytics — de los datos de eventos a la conclusión
 
-Pipeline de análisis de fútbol en Python que procesa **más de 1.600 partidos** con datos de eventos de StatsBomb (Premier League, LaLiga, Serie A y Ligue 1 15/16, Euro 2024 y Mundial 2022) y genera informes de scouting: **radar de percentiles por posición**, **mapa de tiros con xG**, **conclusión automática** y **búsqueda de jugadores similares entre ligas**.
+Pipeline de análisis de fútbol en Python que procesa **más de 1.600 partidos** con datos de eventos de StatsBomb (Premier League, LaLiga, Serie A y Ligue 1 15/16, Euro 2024, Mundial 2022 y Copa América 2024) y genera informes de scouting: **radar de percentiles por posición**, **mapa de tiros con xG**, **conclusión automática** y **búsqueda de jugadores similares entre ligas**.
 
 Incluye un **modelo de xG propio** (XGBoost con restricciones monótonas) entrenado con 37.488 tiros y la posición de defensores y portero en cada disparo, que **iguala al xG oficial de StatsBomb** en datos de test.
 
@@ -25,7 +25,7 @@ Se abre sola en el navegador (`http://127.0.0.1:8000`):
 
 Desde la ficha de cualquier jugador se puede **descargar su informe de scouting en PDF** (2 páginas A4) o una **imagen resumen** para compartir (ver más abajo). La web está adaptada a **móvil**.
 
-**Competiciones:** Premier League, LaLiga, Serie A y Ligue 1 2015/16 (mínimo 900 minutos), y **Euro 2024 y Mundial 2022** (mínimo 270 minutos, tres partidos completos). Un jugador que aparece en varias (Messi en LaLiga 15/16 y en el Mundial 2022) tiene una ficha para cada una. Las tandas de penaltis no cuentan como parte del partido.
+**Competiciones:** Premier League, LaLiga, Serie A y Ligue 1 2015/16 (mínimo 900 minutos), y **Euro 2024, Mundial 2022 y Copa América 2024** (mínimo 270 minutos, tres partidos completos). Un jugador que aparece en varias (Messi en LaLiga 15/16, el Mundial 2022 y la Copa América 2024) tiene una ficha para cada una. Las tandas de penaltis no cuentan como parte del partido.
 
 La API (FastAPI) tiene documentación interactiva en `http://127.0.0.1:8000/docs`.
 
@@ -85,7 +85,7 @@ A un central no se le mide por sus goles. Cada grupo de posición tiene su propi
 
 **Cómo se calculan los percentiles.** Un percentil "ingenuo" (posición en el ranking / n) le da un 100 al mejor de cada grupo, así que con 42 grupos y 12 métricas salían casi 500 "100", y en un grupo de 14 mediapuntas de la Euro el 100 apenas significaba nada. Ahora se hace en tres pasos:
 
-1. **Grupos de referencia grandes:** las 4 ligas 15/16 se comparan juntas (como el "Big 5" de FBref) y la Euro 2024 con el Mundial 2022. Un central se mide contra 257 centrales, no contra 62.
+1. **Grupos de referencia grandes:** las 4 ligas 15/16 se comparan juntas (como el "Big 5" de FBref) y los tres torneos de selecciones entre sí. Un central se mide contra 257 centrales, no contra 62.
 2. **Ajuste por fiabilidad (empirical Bayes):** antes de ordenar, cada valor se acerca a la media del grupo en proporción a su ruido: `ajustado = media + w·(valor − media)`, con `w = τ² / (τ² + ruido)`. El ruido sale del tamaño de la muestra (Poisson para recuentos por 90, binomial para porcentajes con sus intentos, ~0,2 por tiro a puerta en goles evitados) y τ², la varianza real entre jugadores, se estima en el propio grupo por el método de momentos. Con 2.500 minutos casi no cambia nada; con 300, un buen partido suelto ya no da un top 1 %. Mbappé (4,1 regates/90 en 654 min en el Mundial) queda por delante de Doku (4,4 en 324 min).
 3. **Percentil de Hazen:** `(rango − 0,5) / n`, truncado. El máximo es 99 ("mejor que el 99 %"), nunca 100.
 
@@ -224,7 +224,7 @@ pip install -r requirements.txt
 ## Uso
 
 ```bash
-# 1. Procesar datos (las 4 ligas + Euro 2024 + Mundial 2022; guarda Parquet en data/processed/)
+# 1. Procesar datos (las 4 ligas + Euro 2024 + Mundial 2022 + Copa América 2024; guarda Parquet en data/processed/)
 python scripts/build_dataset.py --comp all
 
 # 2. Informe de scouting de un jugador (PDF de 2 páginas + imagen resumen en reports/)
@@ -238,7 +238,7 @@ python scripts/similar_players.py --player "Kanté"
 python scripts/train_xg.py
 ```
 
-Competiciones disponibles: `premier-league-2015`, `la-liga-2015`, `serie-a-2015`, `ligue-1-2015`, `euro-2024`, `world-cup-2022`, o los grupos `all-2015` (4 ligas) y `all` (todo). Los eventos descargados se guardan comprimidos en `data/raw/`, así que reprocesar no vuelve a descargar nada.
+Competiciones disponibles: `premier-league-2015`, `la-liga-2015`, `serie-a-2015`, `ligue-1-2015`, `euro-2024`, `world-cup-2022`, `copa-america-2024`, o los grupos `all-2015` (4 ligas) y `all` (todo). Los eventos descargados se guardan comprimidos en `data/raw/`, así que reprocesar no vuelve a descargar nada.
 
 ### Ejemplo: jugadores similares a N'Golo Kanté (Leicester 15/16)
 
@@ -279,6 +279,7 @@ football-analytics/
 - [x] Fase 3: API REST (FastAPI) y web interactiva
 - [x] Ajuste por posesión de las métricas defensivas y radar de porteros (goles evitados)
 - [x] Euro 2024 y Mundial 2022, informe descargable y versión móvil
+- [x] Copa América 2024
 - [x] Percentiles robustos (grupos grandes, empirical Bayes, Hazen)
 - [x] Jugadores por posición con métricas en contexto y xGOT con la colocación del tiro
 - [x] Informe de scouting en PDF (2 páginas) e imagen resumen adaptada a cada posición
@@ -290,3 +291,5 @@ football-analytics/
 ## Datos y licencia
 
 Datos de [StatsBomb Open Data](https://github.com/statsbomb/open-data), sujetos a su licencia de uso no comercial. Este proyecto no redistribuye los datos: los descarga al ejecutar el pipeline.
+
+**Por qué estas competiciones y no más temporadas.** StatsBomb Open Data solo publica completas las 4 grandes ligas de la 15/16 (la Bundesliga 15/16 trae solo los partidos del Leverkusen) y algunos torneos de selecciones. El resto de temporadas recogen los partidos de un único equipo (el Barça de Messi, el Arsenal de 2003/04, el PSG, el Leverkusen), y con ellas los percentiles quedarían sesgados hacia los jugadores de ese equipo, así que se dejan fuera. Tampoco se mezclan otros proveedores (Wyscout, Impect), porque definen los eventos de otra forma y las métricas dejarían de ser comparables.

@@ -120,9 +120,10 @@ def template(position_group: str) -> list[tuple[str, str]]:
 
 
 # Grupo de referencia: con quién se compara a cada jugador. Las 4 ligas son la misma
-# temporada y se juntan (como el "Big 5" de FBref); los dos torneos de selecciones, igual.
+# temporada y se juntan (como el "Big 5" de FBref); los torneos de selecciones (Euro 2024,
+# Mundial 2022 y Copa América 2024), igual.
 def reference_group(competition: str) -> str:
-    return "4 grandes ligas 15/16" if str(competition).endswith("15/16") else "Euro 2024 + Mundial 2022"
+    return "4 grandes ligas 15/16" if str(competition).endswith("15/16") else "Torneos de selecciones"
 
 
 # Base de cada métrica para estimar su ruido: (numerador, denominador) en ratios.

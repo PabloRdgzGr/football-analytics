@@ -112,7 +112,7 @@ function renderCtxBar(el, info, opts = {}) {
     html += ctxGroup("Fase", ctxSeg("fase", [["", "Todas"], ["grupos", "Grupos"], ["eliminatorias", "Eliminatorias"]], f.fase || ""));
     html += ctxGroup("Rival", ctxSeg("rival", [["", "Todos"], ["alta", "De cuartos o más"], ["resto", "Resto"]], f.rival || ""));
   }
-  html += ctxGroup("Comparar con", ctxSeg("ref", [["grupo", info.is_league ? "Las 4 ligas" : "Euro + Mundial"],
+  html += ctxGroup("Comparar con", ctxSeg("ref", [["grupo", info.is_league ? "Las 4 ligas" : "Los 3 torneos"],
     ["liga", info.is_league ? "Su liga" : "Su torneo"]], ref));
   if (opts.status) html += `<div class="ctx-status ${opts.warn ? "warn" : ""}">${opts.status}</div>`;
   el.innerHTML = html;
@@ -1187,7 +1187,7 @@ async function loadCompare() {
     (r.similarity == null ? `<div class="sim-badge"><b>–</b><span>sin percentiles<br>para los dos</span></div>`
       : `<div class="sim-badge"><b>${fmt(r.similarity, 0)}</b><span>parecido de perfil<br>(${simLabel(r.similarity)})</span></div>`) + card(r.b, "b", r.wins.b);
   $("#cmp-note").innerHTML = (r.same_group
-    ? "Las 12 métricas de su posición · cada percentil es frente al grupo de referencia de cada jugador (su liga y posición, o la Euro y el Mundial), así que se pueden comparar jugadores de ligas distintas."
+    ? "Las 12 métricas de su posición · cada percentil es frente al grupo de referencia de cada jugador (su liga y posición, o los torneos de selecciones), así que se pueden comparar jugadores de ligas distintas."
     : `Posiciones distintas: se usan las métricas de ${escapeHtml(r.a.position_group.toLowerCase())} (jugador A). Cada percentil sigue siendo frente a su propia posición, así que compáralo con cautela.`)
     + (r.warning ? `<div class="cmp-warning">${escapeHtml(r.warning)}</div>` : "");
   drawCompareRadar(r);
@@ -1404,7 +1404,7 @@ window.addEventListener("hashchange", route);
   og1.append(new Option("Las 4 ligas juntas", "ligas"));
   const og2 = document.createElement("optgroup"); og2.label = "Selecciones";
   torneos.forEach((l) => og2.append(new Option(l, l)));
-  og2.append(new Option("Euro + Mundial juntos", "selecciones"));
+  og2.append(new Option("Los 3 torneos juntos", "selecciones"));
   leagueFilter.append(og1, og2);
   if (![...state.meta.leagues, "ligas", "selecciones"].includes(state.scope)) state.scope = "LaLiga 15/16";
   leagueFilter.value = state.scope;

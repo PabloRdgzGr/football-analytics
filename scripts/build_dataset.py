@@ -3,7 +3,7 @@
 Uso:
     python scripts/build_dataset.py --comp premier-league-2015
     python scripts/build_dataset.py --comp all-2015            # las 4 ligas 15/16
-    python scripts/build_dataset.py --comp all                 # ligas + Euro 2024 + Mundial 2022
+    python scripts/build_dataset.py --comp all                 # ligas + Euro 2024 + Mundial 2022 + Copa América 2024
 
 Genera en data/processed/<slug>/:
     player_match.parquet  (una fila por jugador y partido)
@@ -37,10 +37,12 @@ COMPETITIONS = {
     "bundesliga-2023-leverkusen": (9, 281, "Bundesliga 23/24 (Leverkusen)"),
     "euro-2024": (55, 282, "Euro 2024"),
     "world-cup-2022": (43, 106, "Mundial 2022"),
+    "copa-america-2024": (223, 282, "Copa América 2024"),
 }
 GROUPS = {
     "all-2015": ["premier-league-2015", "la-liga-2015", "serie-a-2015", "ligue-1-2015"],
-    "all": ["premier-league-2015", "la-liga-2015", "serie-a-2015", "ligue-1-2015", "euro-2024", "world-cup-2022"],
+    "all": ["premier-league-2015", "la-liga-2015", "serie-a-2015", "ligue-1-2015", "euro-2024", "world-cup-2022",
+            "copa-america-2024"],
 }
 
 OUT_DIR = ROOT / "data" / "processed"

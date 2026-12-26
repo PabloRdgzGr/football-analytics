@@ -31,7 +31,11 @@ from football_analytics.xg.model import GK_TYPICAL_DIST, design_matrix, explain_
 from football_analytics.xg.plots import synthetic_shots
 
 ROOT = Path(__file__).resolve().parents[1]
-MIN_MINUTES = {"default": 900, "Euro 2024": 270, "Mundial 2022": 270}   # torneos: 3 partidos completos
+TOURNAMENTS = ("Euro 2024", "Mundial 2022", "Copa América 2024")
+MIN_MINUTES = {"default": 900, **{t: 270 for t in TOURNAMENTS}}   # torneos: 3 partidos completos
+# orden fijo para el id único (raw_id*10 + índice): añadir una competición no cambia los ids existentes
+COMP_ORDER = ["Euro 2024", "LaLiga 15/16", "Ligue 1 15/16", "Mundial 2022", "Premier League 15/16",
+              "Serie A 15/16", "Copa América 2024"]
 
 
 def min_minutes(competition: str) -> int:
@@ -69,7 +73,7 @@ def context_label(ctx: tuple, competition: str = "") -> str:
     return ", ".join(parts)
 
 
-SCOPE_GROUPS = {"ligas": "4 grandes ligas 15/16", "selecciones": "Euro 2024 + Mundial 2022"}
+SCOPE_GROUPS = {"ligas": "4 grandes ligas 15/16", "selecciones": "Torneos de selecciones"}
 
 
 def in_scope(df: pd.DataFrame, scope: str | None) -> pd.DataFrame:
@@ -148,8 +152,10 @@ class DataService:
         own["xgot"] = xgot_model.predict_proba(design_matrix(own, xgot_cols))[:, 1]
         self.own_on_target = own
         self.shots = shots
-        # id único por jugador Y competición (Messi está en LaLiga 15/16 y en el Mundial 2022)
-        self._comp_idx = {c: i for i, c in enumerate(sorted(players["competition"].unique()))}
+        # id único por jugador Y competición (Messi está en LaLiga 15/16, el Mundial 2022 y la Copa América 2024)
+        extra = sorted(set(players["competition"]) - set(COMP_ORDER))
+        self._comp_idx = {c: i for i, c in enumerate(COMP_ORDER + extra)}
+        assert len(self._comp_idx) <= 10, "el id único admite 10 competiciones como máximo"
         self.all_rows = self._finish(players, shots, own, ot)
         self.pool = add_percentiles(self.all_rows, MIN_MINUTES)
         self._uid = dict(zip(zip(self.pool["raw_id"], self.pool["competition"]), self.pool["player_id"]))
