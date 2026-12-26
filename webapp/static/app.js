@@ -56,6 +56,7 @@ function setView(view) {
 }
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
   if (t.dataset.view === "player") location.hash = "#/jugadores";   // la pestaña abre el selector de posición
+  else if (t.dataset.view === "scouting") location.hash = state.lastScouting || "#/scouting";
   else setView(t.dataset.view);
 }));
 
@@ -1224,6 +1225,124 @@ function drawCompareRadar(r) {
   });
 }
 
+// ---------- scouting: buscador de perfiles ----------
+// Todo el estado vive en la URL (#/scouting?pos=Laterales&c=crosses_p90:80&min=900&campo=local),
+// así una búsqueda se puede compartir o guardar en favoritos.
+const GROUPS_ORDER = ["Delanteros", "Extremos", "Mediapuntas", "Centrocampistas", "Laterales", "Centrales", "Porteros"];
+function scoutState() {
+  return {
+    pos: (state.q.get("pos") || "").split(",").filter((g) => GROUPS_ORDER.includes(g)),
+    crit: state.q.getAll("c").map((x) => { const [k, v] = x.split(":"); return { key: k, min: Math.min(99, Math.max(0, +v || 0)) }; })
+      .filter((c) => state.metricByKey[c.key]),
+    min: +(state.q.get("min") || 0),
+  };
+}
+function goScout(st) {
+  const p = new URLSearchParams();
+  if (st.pos.length) p.set("pos", st.pos.join(","));
+  st.crit.forEach((c) => p.append("c", `${c.key}:${c.min}`));
+  if (st.min) p.set("min", st.min);
+  CTX_KEYS.forEach((k) => { const v = state.q.get(k); if (v) p.set(k, v); });
+  const str = p.toString();
+  location.hash = `#/scouting${str ? `?${str}` : ""}`;
+}
+function scRow(x, i, near) {
+  const n = (v) => Math.round(v).toLocaleString("es-ES");
+  const chips = x.criteria.map((c) => `<span class="crit-chip ${c.ok ? "" : "fail"}" style="border-left-color:${pctColor(c.percentile)}"
+      title="${escapeHtml(c.label)}: ${c.unit === "%" ? `${fmt(c.value, 1)} %` : `${fmt(c.value, 2)} por 90`} · percentil ${c.percentile} (mínimo ${c.min})${c.lower_is_better ? " · menos es mejor" : ""}">${escapeHtml(c.label)} <b>${c.percentile}</b>${c.ok ? "" : ` / ${c.min}`}</span>`).join("");
+  return `<div class="sc-row" data-id="${x.player_id}"><span class="rk">${near ? "·" : i + 1}</span>
+    <div><div class="who">${escapeHtml(x.player)}</div>
+      <div class="where">${escapeHtml(x.team)} · ${escapeHtml(shortLeague(x.competition))} · ${escapeHtml(x.position)} · ${n(x.minutes)} min<span class="rel ${x.reliability}">fiabilidad ${x.reliability}</span></div></div>
+    <span class="score" style="color:${x.score == null ? C.text : pctColor(x.score)}">${x.score == null ? "" : fmt(x.score, 0)}<small>${x.score == null ? "" : "media"}</small></span>
+    ${chips ? `<div class="crits">${chips}</div>` : ""}</div>`;
+}
+async function loadScouting() {
+  state.presets = state.presets || await api("/api/scouting/plantillas");
+  state.metricByKey = state.metricByKey || Object.fromEntries(state.meta.metrics.map((m) => [m.key, m]));
+  state.lastScouting = location.hash;
+  document.title = "Scouting · Football Analytics";
+  const st = scoutState();
+
+  // plantillas (resaltada la que coincide con la búsqueda actual)
+  const same = (p) => p.groups.join() === st.pos.join() && p.criteria.length === st.crit.length
+    && p.criteria.every((c) => st.crit.some((x) => x.key === c.key && x.min === c.min));
+  $("#sc-presets").innerHTML = state.presets.map((p) =>
+    `<button class="chip-btn ${same(p) ? "active" : ""}" data-k="${p.key}" title="${escapeHtml(p.description)}">${escapeHtml(p.label)}</button>`).join("");
+  $("#sc-presets").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const p = state.presets.find((x) => x.key === b.dataset.k);
+    goScout({ pos: p.groups, crit: p.criteria.map((c) => ({ key: c.key, min: c.min })), min: st.min || 900 });
+  };
+  // posición (varias a la vez)
+  $("#sc-pos").innerHTML = GROUPS_ORDER.map((g) =>
+    `<button class="chip-btn ${st.pos.includes(g) ? "active" : ""}" data-g="${g}">${g}</button>`).join("");
+  $("#sc-pos").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const g = b.dataset.g;
+    goScout({ ...st, pos: st.pos.includes(g) ? st.pos.filter((x) => x !== g) : GROUPS_ORDER.filter((x) => x === g || st.pos.includes(x)) });
+  };
+  // condiciones
+  const opts = state.meta.metrics.slice().sort((a, b) => a.label.localeCompare(b.label, "es"));
+  const optHtml = (sel) => opts.map((m) => `<option value="${m.key}" ${m.key === sel ? "selected" : ""}>${escapeHtml(m.label.replace("*", " (ajust. posesión)"))}${m.lower_is_better ? " ↓" : ""}</option>`).join("");
+  $("#sc-criteria").innerHTML = st.crit.map((c, i) => `<div class="crit-row" data-i="${i}">
+      <select aria-label="Métrica">${optHtml(c.key)}</select><button class="crit-x" title="Quitar condición">×</button>
+      <div class="crit-range"><span>percentil ≥</span><input type="range" min="0" max="95" step="5" value="${c.min}" aria-label="Percentil mínimo"><b>${c.min}</b></div>
+    </div>`).join("") || `<p class="muted small">Sin condiciones todavía.</p>`;
+  $("#sc-criteria").querySelectorAll(".crit-row").forEach((row) => {
+    const i = +row.dataset.i, range = row.querySelector("input");
+    row.querySelector("select").onchange = (e) => goScout({ ...st, crit: st.crit.map((c, j) => (j === i ? { ...c, key: e.target.value } : c)) });
+    row.querySelector(".crit-x").onclick = () => goScout({ ...st, crit: st.crit.filter((_, j) => j !== i) });
+    range.oninput = () => { row.querySelector("b").textContent = range.value; };
+    range.onchange = () => goScout({ ...st, crit: st.crit.map((c, j) => (j === i ? { ...c, min: +range.value } : c)) });
+  });
+  $("#sc-add").onclick = () => {
+    // sugiere una métrica de la plantilla de radar de la primera posición elegida que aún no se use
+    const used = new Set(st.crit.map((c) => c.key));
+    const pool = st.pos.length ? (state.radarKeys?.[st.pos[0]] || []) : [];
+    const key = pool.find((k) => !used.has(k)) || opts.find((m) => !used.has(m.key)).key;
+    goScout({ ...st, crit: [...st.crit, { key, min: 70 }] });
+  };
+  // minutos
+  const minLabel = (v) => (+v ? `${(+v).toLocaleString("es-ES")} min` : "el de su competición");
+  $("#sc-min").value = st.min; $("#sc-min-v").textContent = minLabel(st.min);
+  $("#sc-min").oninput = () => { $("#sc-min-v").textContent = minLabel($("#sc-min").value); };
+  $("#sc-min").onchange = () => goScout({ ...st, min: +$("#sc-min").value });
+  // competición (selector de arriba) y contexto
+  const tournament = state.scope === "selecciones" || (state.meta.leagues.includes(state.scope) && !state.scope.endsWith("15/16"));
+  $("#sc-scope").textContent = `${scopeLabel(state.scope)} · se cambia en el selector de arriba`;
+  const filters = Object.fromEntries(["campo", "rival", "fase"].map((k) => [k, state.q.get(k)]).filter(([, v]) => v));
+  renderCtxBar($("#sc-ctx"), { is_league: !tournament, filters });
+
+  if (!st.crit.length && !st.pos.length) {
+    $("#sc-title").textContent = "Elige una plantilla o añade condiciones";
+    $("#sc-sub").textContent = "Por ejemplo: laterales con percentil ≥80 en centros y ≥70 en duelos en el suelo.";
+    $("#sc-results").innerHTML = ""; $("#sc-near-wrap").hidden = true;
+    return;
+  }
+  const p = new URLSearchParams();
+  if (st.pos.length) p.set("pos", st.pos.join(","));
+  st.crit.forEach((c) => p.append("c", `${c.key}:${c.min}`));
+  p.set("min_minutos", st.min); p.set("liga", state.scope); p.set("limit", 60);
+  CTX_KEYS.forEach((k) => { const v = state.q.get(k); if (v) p.set(k, v); });
+  const r = await api(`/api/scouting?${p}`);
+  const nc = st.crit.length;
+  $("#sc-title").textContent = nc
+    ? `${r.total} ${r.total === 1 ? "jugador cumple" : "jugadores cumplen"} ${nc === 1 ? "la condición" : `las ${nc} condiciones`}`
+    : `${r.total} jugadores`;
+  $("#sc-sub").textContent = `${r.scope_label} · ${st.pos.join(", ") || "todas las posiciones"} · de ${r.searched} con minutos suficientes`
+    + (r.context.active ? ` · solo partidos ${r.context.label}` : "")
+    + (nc ? " · ordenados por la media de sus percentiles en las condiciones" : " · ordenados por minutos");
+  $("#sc-results").innerHTML = r.results.map((x, i) => scRow(x, i, false)).join("")
+    || `<p class="sc-empty">Nadie cumple todas las condiciones. Prueba a bajar algún percentil${r.near.length ? " o mira los que se quedan cerca" : ""}.</p>`;
+  $("#sc-near-wrap").hidden = !r.near.length;
+  $("#sc-near").innerHTML = r.near.map((x, i) => scRow(x, i, true)).join("");
+  document.querySelectorAll("#view-scouting .sc-row").forEach((el) => el.addEventListener("click", () => {
+    location.hash = `#/jugador/${el.dataset.id}${ctxQS()}`;
+  }));
+}
+
 // ---------- arranque ----------
 async function route() {
   const [h, qs] = location.hash.split("?");
@@ -1234,6 +1353,7 @@ async function route() {
   else if (h === "" || h === "#" || h.startsWith("#/jugadores")) { setView("players"); document.title = "Football Analytics"; await loadRoles(); }
   else if ((m = h.match(/#\/equipo\/([^/]+)\/(.+)/))) { setView("team"); await loadTeam(decodeURIComponent(m[2]), decodeURIComponent(m[1])); }
   else if ((m = h.match(/#\/partido\/(\d+)/))) { setView("match"); await loadMatch(+m[1]); }
+  else if (h.startsWith("#/scouting")) { setView("scouting"); await loadScouting(); }
   else if ((m = h.match(/#\/comparar\/(\d*)\/?(\d*)/))) {
     setView("compare");
     cmp.a = m[1] ? +m[1] : null; cmp.b = m[2] ? +m[2] : null;
@@ -1245,6 +1365,7 @@ window.addEventListener("hashchange", route);
 
 (async function init() {
   state.meta = await api("/api/meta");
+  state.radarKeys = state.meta.templates;
   // Si la página y el servidor son de versiones distintas (servidor sin reiniciar
   // o página antigua en caché), se avisa en lugar de mostrar gráficos vacíos.
   const pageVersion = document.querySelector('meta[name="app-version"]')?.content;

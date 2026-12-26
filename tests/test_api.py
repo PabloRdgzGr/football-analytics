@@ -262,3 +262,40 @@ def test_marseille_is_one_team(client):
     teams = [t for t in client.get("/api/equipos").json() if t["competition"] == "Ligue 1 15/16"]
     names = {t["team"] for t in teams}
     assert "Marseille" not in names and "Olympique de Marseille" in names and len(names) == 20
+
+
+# ---------------------------------------------------------------- buscador de perfiles
+def test_scouting_presets_are_valid(client):
+    presets = client.get("/api/scouting/plantillas").json()
+    assert len(presets) >= 10
+    for p in presets:
+        r = client.get("/api/scouting", params={"pos": ",".join(p["groups"]), "liga": "ligas", "min_minutos": 900,
+                                                "c": [f"{c['key']}:{c['min']}" for c in p["criteria"]]}).json()
+        assert r["total"] >= 3, p["key"]                                  # cada plantilla encuentra gente
+        for x in r["results"]:
+            assert x["position_group"] in p["groups"] and x["minutes"] >= 900
+            assert all(c["ok"] and c["percentile"] >= c["min"] for c in x["criteria"])
+
+
+def test_scouting_known_profiles_and_near(client):
+    r = client.get("/api/scouting", params={"pos": "Centrales", "liga": "ligas", "min_minutos": 900,
+                                            "c": ["pass_pct:75", "pass_pct_up:75", "progressive_passes_p90:70",
+                                                  "long_passes_p90:60"]}).json()
+    names = " ".join(x["player"] for x in r["results"][:6])
+    assert "Mascherano" in names and "Bonucci" in names
+    scores = [x["score"] for x in r["results"]]
+    assert scores == sorted(scores, reverse=True)
+    assert r["near"] and all(sum(not c["ok"] for c in x["criteria"]) == 1 for x in r["near"])
+    # rol en lugar de grupos, y criterios desconocidos ignorados
+    r2 = client.get("/api/scouting", params={"pos": "defensa", "c": ["no_existe:50", "aerial_pct:90"]}).json()
+    assert {x["position_group"] for x in r2["results"]} <= {"Centrales", "Laterales"}
+    assert all(len(x["criteria"]) == 1 for x in r2["results"])
+
+
+def test_scouting_respects_scope_and_context(client):
+    base = {"pos": "Delanteros", "c": ["npxg_p90:70"]}
+    laliga = client.get("/api/scouting", params=base | {"liga": "LaLiga 15/16"}).json()
+    assert laliga["results"] and all(x["competition"] == "LaLiga 15/16" for x in laliga["results"])
+    away = client.get("/api/scouting", params=base | {"liga": "ligas", "campo": "visitante"}).json()
+    full = client.get("/api/scouting", params=base | {"liga": "ligas"}).json()
+    assert away["context"]["label"] == "de visitante" and away["searched"] <= full["searched"]

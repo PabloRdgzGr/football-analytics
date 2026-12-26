@@ -24,7 +24,8 @@ from scipy.ndimage import gaussian_filter
 from football_analytics.metrics import CELL, GRID_X, GRID_Y, aggregate_players
 from football_analytics.percentiles import METRICS, RATIOS, TEMPLATES, add_percentiles, player_percentiles
 from football_analytics.profiles import DETAIL, ROLES, STYLE, cards_for, role_of
-from football_analytics.similarity import SCOPES, is_league, similar_players
+from football_analytics.scouting import PRESETS, search_profiles
+from football_analytics.similarity import SCOPES, is_league, reliability_label, similar_players
 from football_analytics.teams import expected_points
 from football_analytics.xg.model import GK_TYPICAL_DIST, design_matrix, explain_shot, load_xgboost, predict_xg
 from football_analytics.xg.plots import synthetic_shots
@@ -517,6 +518,44 @@ class DataService:
         out = similar_players(self.pool, player_id, n, scope if scope in SCOPES else "same")
         out["position"] = out["position"].map(position_es)
         return _records(out)
+
+    # ---------- buscador de perfiles ----------
+    def scouting_presets(self) -> list[dict]:
+        return [{**p, "criteria": [{"key": k, "min": m, "label": METRICS[k][0].replace("\n", " "),
+                                    "lower_is_better": METRICS[k][1]} for k, m in p["criteria"]]}
+                for p in PRESETS]
+
+    def scout(self, groups: list[str], criteria: list[tuple[str, int]], min_minutes: float, scope: str | None,
+              ctx: tuple = (), reference: str = "group", limit: int = 50) -> dict:
+        """Jugadores que cumplen todos los criterios (percentil mínimo), en una competición y un contexto."""
+        pool, _ = self.pool_for(ctx, reference)
+        pool = in_scope(pool, scope)
+        if ctx or reference == "league":            # grupos de comparación demasiado pequeños: fuera
+            pool = pool[pool["pool_size"] >= MIN_POOL]
+        found = search_profiles(pool, groups, criteria, min_minutes, limit)
+
+        def rows(df: pd.DataFrame) -> list[dict]:
+            out = []
+            for _, r in df.iterrows():
+                crit = []
+                for k, m in criteria:
+                    label, lower = METRICS[k]
+                    crit.append({"key": k, "label": label.replace("\n", " "), "min": m,
+                                 "value": _clean(float(r[k])), "percentile": int(r[f"{k}_pct"]),
+                                 "ok": int(r[f"{k}_pct"]) >= m, "lower_is_better": lower,
+                                 "unit": "%" if k in RATIOS or k.endswith(("_pct", "_share")) else "por 90"})
+                out.append({"player_id": int(r["player_id"]), "player": r["player"], "team": r["team"],
+                            "competition": r["competition"], "position": position_es(r["position"]),
+                            "position_group": r["position_group"], "minutes": int(r["minutes"]),
+                            "matches": int(r["matches"]), "score": _clean(r.get("score", None)),
+                            "reliability": reliability_label(float(r["minutes"])), "criteria": crit})
+            return out
+
+        return {"total": int(found["total"]), "searched": int(found["searched"]),
+                "results": rows(found["results"]), "near": rows(found["near"]),
+                "context": {"active": bool(ctx), "label": context_label(ctx), "filters": dict(ctx),
+                            "reference_mode": reference},
+                "scope": scope or "", "scope_label": SCOPE_GROUPS.get(scope, scope or "Todas las competiciones")}
 
     def ranking(self, metric: str, league: str | None, group: str | None, limit: int) -> list[dict]:
         df = in_scope(self.pool, league)

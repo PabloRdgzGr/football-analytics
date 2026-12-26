@@ -23,6 +23,7 @@
       <button class="tab active" data-view="player">Jugadores</button>
       <button class="tab" data-view="teams">Equipos</button>
       <button class="tab" data-view="compare">Comparar</button>
+      <button class="tab" data-view="scouting">Scouting</button>
       <button class="tab" data-view="ranking">Ranking</button>
       <button class="tab" data-view="xg">Simulador xG</button>
     </nav>
@@ -272,6 +273,52 @@
     </section>
 
     <!-- ============ RANKING ============ -->
+    <!-- ============ SCOUTING: BUSCADOR DE PERFILES ============ -->
+    <section id="view-scouting" class="view" hidden>
+      <div class="scout-layout">
+        <aside class="card scout-builder">
+          <header class="card-head">
+            <h2>Buscador de perfiles</h2>
+            <p class="muted">Jugadores que cumplen <b>todas</b> las condiciones a la vez. Cada condición es un percentil mínimo frente a su posición, así que vale para cualquier liga.</p>
+          </header>
+          <div class="sc-block">
+            <span class="sc-label">Empieza con una plantilla</span>
+            <div class="preset-chips" id="sc-presets"></div>
+          </div>
+          <div class="sc-block">
+            <span class="sc-label">Posición</span>
+            <div class="pos-chips" id="sc-pos"></div>
+          </div>
+          <div class="sc-block">
+            <span class="sc-label">Condiciones</span>
+            <div id="sc-criteria"></div>
+            <button class="btn-ghost" id="sc-add">+ Añadir condición</button>
+          </div>
+          <div class="sc-block">
+            <span class="sc-label">Minutos mínimos <b id="sc-min-v"></b></span>
+            <span class="muted small" style="margin-top:-4px">Con un filtro de contexto, cuentan solo los minutos de esos partidos.</span>
+            <input type="range" id="sc-min" min="0" max="3000" step="90" value="0">
+          </div>
+          <div class="sc-block">
+            <span class="sc-label">Competición y contexto</span>
+            <p class="muted small" id="sc-scope"></p>
+            <div class="ctx-bar compact" id="sc-ctx"></div>
+          </div>
+        </aside>
+        <article class="card scout-results">
+          <header class="card-head">
+            <h2 id="sc-title">Elige una plantilla o añade condiciones</h2>
+            <p class="muted" id="sc-sub"></p>
+          </header>
+          <div id="sc-results" class="sc-results"></div>
+          <div id="sc-near-wrap" hidden>
+            <h3 class="sc-near-title">Se quedan cerca <span class="muted">· fallan una sola condición por 10 puntos o menos</span></h3>
+            <div id="sc-near" class="sc-results"></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <section id="view-ranking" class="view" hidden>
       <div class="card">
         <header class="card-head row">

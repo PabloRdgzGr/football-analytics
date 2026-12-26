@@ -19,6 +19,7 @@ Se abre sola en el navegador (`http://127.0.0.1:8000`):
 - **Equipos:** clasificación real frente a la **esperada (xPts)**, ficha de cada equipo con su **estilo de juego** (posesión, PPDA, field tilt, verticalidad, altura defensiva), por dónde ataca, evolución del xG partido a partido, partidos y plantilla.
 - **Partidos:** marcador con probabilidades de victoria según las ocasiones, **carrera de xG** minuto a minuto, mapa de tiros de los dos equipos, estadísticas comparadas y **redes de pases**.
 - **Comparador:** dos jugadores cara a cara, con los radares superpuestos, quién gana cada métrica y un índice de parecido de perfil (por ejemplo, Kanté e Idrissa Gueye salen con un 81 de parecido, y Busquets y Kroos con un 73).
+- **Scouting:** buscador de perfiles por condiciones (percentil mínimo en varias métricas a la vez), con plantillas de búsqueda.
 - **Ranking:** los mejores por 90 minutos en cualquier métrica, filtrando por liga y posición.
 - **Simulador de xG:** colocas un tiro en el campo, ajustas defensores, portero y tipo de asistencia, y el modelo calcula al momento la probabilidad de gol **y explica por qué** (valores SHAP: cuánto suma o resta cada variable respecto al tiro medio).
 
@@ -91,6 +92,16 @@ A un central no se le mide por sus goles. Cada grupo de posición tiene su propi
 Resultado: los valores ≥99 pasan del 2,7 % al 1,1 % (el 1 % teórico) y no queda ningún 100. Los valores que se muestran son los reales; el ajuste solo se usa para ordenar.
 
 **Ajuste por posesión.** Un defensa del Barça (68 % de posesión) defiende muchos menos minutos que uno de un equipo que no tiene el balón, así que sus entradas o intercepciones "en bruto" le penalizan. Las acciones defensivas de cada partido (entradas, intercepciones, recuperaciones, presiones, despejes y bloqueos) se reescalan como si el rival hubiera tenido el balón el 50 % del tiempo (`× 50 / posesión del rival`, acotado entre 0,6 y 1,6). Con el ajuste, Busquets pasa de 2,15 a 3,21 entradas por 90 (percentil 97), y Kanté, cuyo Leicester apenas tenía el balón, baja de 2,89 a 2,54. En la web van marcadas con *.
+
+### Buscador de perfiles (Scouting)
+
+La pestaña **Scouting** busca jugadores que cumplan **varias condiciones a la vez**, como trabaja un departamento de scouting: *"laterales con percentil ≥80 en centros y ≥70 en duelos en el suelo, con al menos 1.500 minutos"*.
+
+- Cada condición es un **percentil mínimo** frente a su posición, así que vale para cualquier liga. En las métricas donde menos es mejor (pérdidas, veces regateado) el percentil ya está invertido: "≥70" siempre significa "mejor que el 70 %".
+- **12 plantillas** para empezar: lateral ofensivo o defensivo, central con salida de balón o dominante, pivote recuperador, medio organizador, box to box, extremo desequilibrante, mediapunta creativo, delantero de área, delantero que presiona y portero líbero. Por ejemplo, *Central con salida de balón* en las 4 ligas devuelve a Mascherano, Thiago Silva, Bonucci y Piqué; *Medio organizador*, a Kroos, De Rossi y Jorginho.
+- Respeta el **selector de competición** y los **filtros de contexto**: puedes buscar, por ejemplo, laterales ofensivos solo en sus partidos de visitante.
+- Los resultados se ordenan por la media de sus percentiles en las condiciones, con la fiabilidad de cada muestra. Debajo salen los que **se quedan cerca** (fallan una sola condición por 10 puntos o menos).
+- Toda la búsqueda queda en el enlace (`#/scouting?pos=Laterales&c=crosses_p90:80&c=ground_duel_pct:70&min=1500`), así que se puede guardar o compartir.
 
 ### Filtros por competición y contexto
 
@@ -272,7 +283,7 @@ football-analytics/
 - [x] Jugadores por posición con métricas en contexto y xGOT con la colocación del tiro
 - [x] Informe de scouting en PDF (2 páginas) e imagen resumen adaptada a cada posición
 - [x] Filtros por competición y contexto (local/visitante, zona del rival, fase) y similares ajustados por fiabilidad
-- [ ] xT (expected threat) de pases y conducciones
+- [x] Buscador de perfiles (scouting por condiciones) con plantillas
 - [ ] Despliegue público (demo online)
 - [ ] Módulos: Leverkusen invicto 23/24, evolución de Messi 2004–2021, rendimiento vs. valor de mercado
 

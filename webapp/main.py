@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from football_analytics.percentiles import TEMPLATES  # noqa: E402
 from webapp.service import SCOPE_GROUPS, DataService, parse_context  # noqa: E402
 
 STATIC = Path(__file__).parent / "static"
@@ -77,7 +78,8 @@ class Context:
 def meta():
     d = data()
     return {"leagues": d.leagues, "groups": d.groups, "metrics": d.metrics(), "min_minutes": 900, "min_minutes_tournaments": 270,
-            "scope_groups": SCOPE_GROUPS, "version": _asset_version()}
+            "scope_groups": SCOPE_GROUPS, "templates": {g: [c for c, _ in t] for g, t in TEMPLATES.items()},
+            "version": _asset_version()}
 
 
 @app.get("/api/roles", tags=["jugadores"])
@@ -179,6 +181,26 @@ def comparar(a: int, b: int, c: Context = Depends()):
     if out is None:
         raise HTTPException(404, "Alguno de los dos jugadores no existe o no tiene minutos suficientes")
     return out
+
+
+@app.get("/api/scouting/plantillas", tags=["scouting"])
+def plantillas():
+    """Búsquedas típicas (lateral ofensivo, pivote recuperador...) para empezar."""
+    return data().scouting_presets()
+
+
+@app.get("/api/scouting", tags=["scouting"])
+def scouting(pos: str = Query("", description="Grupos de posición separados por comas (Laterales,Centrales) o un rol (defensa)"),
+             c: list[str] = Query([], description="Criterios métrica:percentil_mínimo, p. ej. crosses_p90:80 (se pueden repetir)"),
+             min_minutos: int = Query(0, ge=0, le=4000), liga: str | None = None,
+             limit: int = Query(50, ge=1, le=200), ctx: Context = Depends()):
+    """Buscador de perfiles: jugadores que cumplen TODOS los criterios a la vez, y los que se quedan cerca."""
+    from football_analytics.profiles import ROLES
+    from football_analytics.scouting import parse_criteria
+    groups = []
+    for part in [p.strip() for p in pos.split(",") if p.strip()]:
+        groups += ROLES[part]["groups"] if part in ROLES else [part]
+    return data().scout(groups, parse_criteria(c), min_minutos, liga, ctx.ctx, ctx.reference, limit)
 
 
 @app.get("/api/equipos", tags=["equipos"])
